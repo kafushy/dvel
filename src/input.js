@@ -1,6 +1,18 @@
-// Multi-touch pad handler: 16-step interpolation, rolling 5-segment FIFO buffer, reset-on-input decay
+// Multi-touch pad handler (v0.5):
+// - Left pad: simultaneous 400ms stance steps (overwrite if non-opposite, queue if opposite)
+// - Right pad: 16-step interpolation, rolling 5-segment FIFO buffer, 200ms FIFO raise/draw/lower steps
+// - Decay timer (1.0s): ONLY ticks when no input activity and no draw animation is playing
+// - Immediate release lock: lifting immediately locks inputs & commits remainingMove -> remainingDraw -> speed
 import { INNER_S, INTERP_STEPS, isAdjacent } from './config.js';
-import { commitBuffer, isPostureLocked, queueBuffer } from './combat.js';
+import {
+  cancelToLower,
+  commitBuffer,
+  enqueueDraw,
+  isDrawAnimating,
+  isPostureLocked,
+  queueBuffer,
+  requestMove
+} from './combat.js';
 
 export function hitTestNorm(nx, ny) {
   const ax = Math.abs(nx);
@@ -21,22 +33,23 @@ export function createInputController({
 }) {
   let leftPid = null;
   let rightPid = null;
+  let lastLeftSeg = '1';
   let lastNorm = null;
   let rightTrailPts = [];
   let lastDiscarded = null; // { seg, atMs }
   const keys = new Set();
 
-  function pushSegment(seg, nowMs) {
+  function pushSegment(seg, nowMs, isTouchDown = false) {
     const state = getState();
     const cfg = getCfg();
     const p = state.player;
 
-    // Active held wedge always tracks finger position (for -1 Parry guard)
-    p.heldGuard = seg;
-    p.swordGuard = seg;
+    if (isPostureLocked(p)) return false;
+
+    p.heldSeg = seg;
 
     // Dwelling inside current segment does NOT append or reset decay timer
-    if (p.buffer.length > 0 && p.buffer[p.buffer.length - 1] === seg) {
+    if (!isTouchDown && p.buffer.length > 0 && p.buffer[p.buffer.length - 1] === seg) {
       return false;
     }
 
@@ -54,7 +67,10 @@ export function createInputController({
       emitEvent?.({ type: 'discard', seg: removed });
     }
 
-    // Reset inactivity decay timer on every new appended segment
+    // Route through 200ms FIFO draw stepper (queues raise behind active lower if re-grabbing mid-lower)
+    enqueueDraw(p, seg, cfg);
+
+    // Reset decay timer on every new input
     p.decayTimer = cfg.decaySec;
 
     if (p.stage === 'IDLE') {
@@ -64,27 +80,32 @@ export function createInputController({
     return true;
   }
 
+  // 1.0s decay ONLY ticks down when nothing is going on (no draw transition / queue running)
   function tickInputDecay(dt) {
     const state = getState();
+    const cfg = getCfg();
     const p = state.player;
 
     if (p.buffer.length === 0) {
       if (p.decayTimer > 0) p.decayTimer = 0;
       return;
     }
-    if (p.stage === 'LOCKED') return;
+    if (p.stage === 'LOCKED' || p.queuedAttack !== null) return;
+    if (isDrawAnimating(p)) {
+      // Keep decay paused at full while draw steps are actively animating
+      p.decayTimer = cfg.decaySec;
+      return;
+    }
 
     p.decayTimer = Math.max(0, p.decayTimer - dt);
     if (p.decayTimer <= 0) {
       p.buffer = [];
       p.decayTimer = 0;
-      // Preserve held wedge guard if thumb is still down; otherwise lower sword to null
+      // If thumb is lifted, lower smoothly over 200ms; if still resting on a wedge, keep guard active
       if (rightPid === null) {
-        p.heldGuard = null;
+        p.heldSeg = null;
         if (p.stage === 'DRAWING') p.stage = 'IDLE';
-        p.swordGuard = null;
-      } else {
-        p.swordGuard = p.heldGuard;
+        cancelToLower(p, cfg);
       }
       emitEvent?.({ type: 'bufferDecay' });
     }
@@ -98,7 +119,19 @@ export function createInputController({
     };
   }
 
-  // Left pad (body stance — 0 stamina, multi-touch)
+  // Left pad (body stance — 0 stamina, 400ms steps, overwrite/opposite-queue rule)
+  function applyLeftInput(seg) {
+    const state = getState();
+    const cfg = getCfg();
+    const p = state.player;
+    p.leftHeldSeg = seg;
+
+    if (isPostureLocked(p)) {
+      return;
+    }
+    requestMove(p, seg, cfg);
+  }
+
   function onLeftDown(e) {
     e.preventDefault();
     emitEvent?.({ type: 'userGesture' });
@@ -108,49 +141,73 @@ export function createInputController({
     leftPid = e.pointerId;
     padLeftEl.setPointerCapture(e.pointerId);
 
+    const { nx, ny } = pointerToNorm(padLeftEl, e);
+    const seg = hitTestNorm(nx, ny);
+    lastLeftSeg = seg;
+    state.player.leftHeldSeg = seg;
+
     if (isPostureLocked(state.player)) {
       emitEvent?.({ type: 'postureLocked' });
+      return;
     }
-    const { nx, ny } = pointerToNorm(padLeftEl, e);
-    state.player.desiredStance = hitTestNorm(nx, ny);
+    requestMove(state.player, seg, getCfg());
   }
 
   function onLeftMove(e) {
     if (e.pointerId !== leftPid) return;
     e.preventDefault();
+
+    const state = getState();
+    const cfg = getCfg();
     const { nx, ny } = pointerToNorm(padLeftEl, e);
-    getState().player.desiredStance = hitTestNorm(nx, ny);
+    const seg = hitTestNorm(nx, ny);
+    if (seg === lastLeftSeg) return;
+
+    lastLeftSeg = seg;
+    state.player.leftHeldSeg = seg;
+
+    if (isPostureLocked(state.player)) return;
+    requestMove(state.player, seg, cfg);
   }
 
   function onLeftUp(e) {
     if (e.pointerId !== leftPid) return;
     leftPid = null;
-    getState().player.desiredStance = '1';
+    lastLeftSeg = '1';
+    applyLeftInput('1');
   }
 
-  // Right pad (sword path — rolling buffer + interpolated traversal)
+  // Right pad (sword path — FIFO draw queue + immediate release lock)
   function onRightDown(e) {
     e.preventDefault();
     emitEvent?.({ type: 'userGesture' });
     const state = getState();
+    const p = state.player;
+
     if (rightPid !== null || state.matchOver) return;
+    if (isPostureLocked(p)) {
+      emitEvent?.({ type: 'postureLocked' });
+      return;
+    }
 
     rightPid = e.pointerId;
     padRightEl.setPointerCapture(e.pointerId);
 
-    const p = state.player;
     p.buffer = [];
     rightTrailPts = [];
     const { nx, ny } = pointerToNorm(padRightEl, e);
     lastNorm = { x: nx, y: ny };
     rightTrailPts.push(`${(nx * 96).toFixed(1)},${(ny * 96).toFixed(1)}`);
 
-    pushSegment(hitTestNorm(nx, ny), performance.now());
+    pushSegment(hitTestNorm(nx, ny), performance.now(), true);
   }
 
   function onRightMove(e) {
     if (e.pointerId !== rightPid) return;
     e.preventDefault();
+
+    const state = getState();
+    if (isPostureLocked(state.player)) return;
 
     const nowMs = performance.now();
     const { nx, ny } = pointerToNorm(padRightEl, e);
@@ -160,7 +217,7 @@ export function createInputController({
         const t = i / INTERP_STEPS;
         const ix = lastNorm.x + (nx - lastNorm.x) * t;
         const iy = lastNorm.y + (ny - lastNorm.y) * t;
-        pushSegment(hitTestNorm(ix, iy), nowMs);
+        pushSegment(hitTestNorm(ix, iy), nowMs, false);
       }
     }
 
@@ -178,21 +235,24 @@ export function createInputController({
     const state = getState();
     const cfg = getCfg();
     const p = state.player;
-    p.heldGuard = null;
+    p.heldSeg = null;
 
     if (cancelled || state.matchOver) {
       p.buffer = [];
       p.decayTimer = 0;
       if (p.stage === 'DRAWING') p.stage = 'IDLE';
-      if (p.stage !== 'LOCKED') p.swordGuard = null;
+      if (p.stage !== 'LOCKED') cancelToLower(p, cfg);
+      return;
+    }
+
+    if (isPostureLocked(p)) {
       return;
     }
 
     if (p.buffer.length === 0) {
-      // Lifted after inactivity decay or empty: clean cancel, 0 cost, sword lowers to null
       p.decayTimer = 0;
       if (p.stage === 'DRAWING') p.stage = 'IDLE';
-      if (p.stage !== 'LOCKED') p.swordGuard = null;
+      cancelToLower(p, cfg);
       return;
     }
 
@@ -209,12 +269,14 @@ export function createInputController({
   // Desktop keyboard stance fallback
   function syncKeys() {
     if (leftPid !== null) return;
-    const p = getState().player;
-    if (keys.has('w') || keys.has('arrowup')) p.desiredStance = '2';
-    else if (keys.has('s') || keys.has('arrowdown')) p.desiredStance = '4';
-    else if (keys.has('a') || keys.has('arrowleft') || keys.has('q')) p.desiredStance = '3';
-    else if (keys.has('d') || keys.has('arrowright') || keys.has('e')) p.desiredStance = '5';
-    else p.desiredStance = '1';
+    let seg = '1';
+    if (keys.has('w') || keys.has('arrowup')) seg = '2';
+    else if (keys.has('s') || keys.has('arrowdown')) seg = '4';
+    else if (keys.has('a') || keys.has('arrowleft') || keys.has('q')) seg = '3';
+    else if (keys.has('d') || keys.has('arrowright') || keys.has('e')) seg = '5';
+    if (seg === lastLeftSeg) return;
+    lastLeftSeg = seg;
+    applyLeftInput(seg);
   }
 
   function onKeyDown(e) {
@@ -250,6 +312,7 @@ export function createInputController({
     reset() {
       leftPid = null;
       rightPid = null;
+      lastLeftSeg = '1';
       lastNorm = null;
       rightTrailPts = [];
       lastDiscarded = null;
