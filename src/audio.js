@@ -40,6 +40,42 @@ export class SoundFX {
     o.stop(t + 0.036);
   }
 
+  // Soft footwork cue at 200ms stance midpoint flip
+  moveStep() {
+    if (!this.ok()) return;
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(140, t);
+    o.frequency.exponentialRampToValueAtTime(72, t + 0.06);
+    g.gain.setValueAtTime(0.04, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
+    o.connect(g);
+    g.connect(this.ctx.destination);
+    o.start(t);
+    o.stop(t + 0.07);
+  }
+
+  // Light blade shift cue at 100ms guard midpoint flip
+  drawStep(kind = 'draw') {
+    if (!this.ok()) return;
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = 'triangle';
+    const f0 = kind === 'lower' ? 540 : kind === 'raise' ? 680 : 780;
+    const f1 = kind === 'lower' ? 320 : 940;
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(f1, t + 0.03);
+    g.gain.setValueAtTime(0.026, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.036);
+    o.connect(g);
+    g.connect(this.ctx.destination);
+    o.start(t);
+    o.stop(t + 0.04);
+  }
+
   discard() {
     if (!this.ok()) return;
     const t = this.ctx.currentTime;
