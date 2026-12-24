@@ -82,11 +82,14 @@
 
     <!-- Compact Live Telemetry Strip (TEL) -->
     <div id="telStrip" class="hidden">
+      <span id="telMove">M:IDLE</span>
+      <span id="telDraw">D:IDLE</span>
       <span id="telEnemy">E:-</span>
       <span id="telRaw">RAW:-</span>
       <span id="telTail">TAIL:-</span>
       <span id="telOrbit">Δx:0 ω:0°/s</span>
       <span id="telGuard">G:NULL</span>
+      <span id="telPhase">P:IDLE</span>
       <span id="telRefund">REF:-</span>
     </div>
   </div>
@@ -97,6 +100,14 @@
   <!-- Strictly Fixed Left Pad (Stance) -->
   <div class="pad-anchor left" id="padSlotLeft">
     <div class="pad-overlay-top">
+      <div class="queue-preview left" id="leftQueuePreview">&nbsp;</div>
+      <div class="trans-bar-wrap">
+        <div class="trans-track">
+          <div class="trans-mid-tick"></div>
+          <div class="trans-fill move" id="leftTransFill"></div>
+        </div>
+        <span class="trans-lbl" id="leftTransLbl"></span>
+      </div>
       <div class="pad-header">
         <span class="pad-label" id="leftStanceLbl">STANCE 1</span>
         <span class="pad-badge" id="leftLockBadge">
@@ -117,8 +128,16 @@
     <div class="pad-overlay-top">
       <div class="atk-preview" id="atkPreview">&nbsp;</div>
       <div class="buf-row">
+        <span class="queue-preview right" id="rightQueuePreview"></span>
         <div class="buf-readout" id="rightBufReadout"></div>
         <span class="discard-chip" id="discardChip"></span>
+      </div>
+      <div class="trans-bar-wrap right">
+        <span class="trans-lbl" id="rightTransLbl"></span>
+        <div class="trans-track">
+          <div class="trans-mid-tick"></div>
+          <div class="trans-fill draw" id="rightTransFill"></div>
+        </div>
       </div>
       <div class="pad-header">
         <span class="pad-label">SWORD</span>
@@ -133,7 +152,7 @@
   <!-- Debug Drawer -->
   <div id="debugDrawer" class="hidden">
     <div class="dbg-title">
-      <span>DVEL · v0.4 DEBUG</span>
+      <span>DVEL · v0.5 DEBUG</span>
       <button class="mini-btn" id="btnCloseDbg" type="button">CLOSE</button>
     </div>
 
@@ -154,6 +173,14 @@
       <label class="dbg-chk"><input type="checkbox" id="chkSfx" checked> Sound</label>
     </div>
 
+    <div class="dbg-slider-row">
+      <label for="rngMoveMs">Move Step: <b id="lblMoveMs">400</b>ms</label>
+      <input type="range" id="rngMoveMs" min="100" max="1000" step="20" value="400">
+    </div>
+    <div class="dbg-slider-row">
+      <label for="rngDrawMs">Draw Step: <b id="lblDrawMs">200</b>ms</label>
+      <input type="range" id="rngDrawMs" min="60" max="600" step="20" value="200">
+    </div>
     <div class="dbg-slider-row">
       <label for="rngOrbit">Orbit Speed k: <b id="lblOrbit">20</b>°/s</label>
       <input type="range" id="rngOrbit" min="0" max="60" step="1" value="20">
@@ -177,6 +204,7 @@
         <div class="dbg-mono" id="dbgPShort">1 - (q=0)</div>
         <div class="dbg-mono" id="dbgPBuffer">RAW: - | TAIL: -</div>
         <div class="dbg-mono" id="dbgPState">IDLE · G: NULL</div>
+        <div class="dbg-mono" id="dbgPTrans">M:- | D:-</div>
         <div class="dbg-mono" id="dbgPStats">HP 20 · ST 20.0</div>
         <div class="motif-wrap" id="dbgPMotifs"></div>
       </div>
@@ -184,13 +212,14 @@
         <h4>OPPONENT</h4>
         <div class="dbg-mono" id="dbgOShort">1 - (q=0)</div>
         <div class="dbg-mono" id="dbgOState">IDLE · G: NULL</div>
+        <div class="dbg-mono" id="dbgOTrans">M:- | D:-</div>
         <div class="dbg-mono" id="dbgOStats">HP 20 · ST 20.0</div>
         <div class="motif-wrap" id="dbgOMotifs"></div>
       </div>
     </div>
 
     <div class="xcheck-bar">
-      <span id="orbitCheckTxt">Orbit: Δx 0 · ω 0°/s · 0° (xP:0 xE:0)</span>
+      <span id="orbitCheckTxt">Orbit: Δx 0.00 · ω 0°/s · 0° (xP:0.00 xE:0.00)</span>
       <span class="ok-badge" id="xCheckBadge">OK</span>
     </div>
     <div class="xcheck-bar compact">

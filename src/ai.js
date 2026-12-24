@@ -1,15 +1,20 @@
-// Sparring AI routines including Horizontal Check and 54123 Parry Drill
+// Sparring AI using the exact same 400ms movement & 200ms raise/draw/lower steppers as the player
 import { AI_POOLS, STANCE_ORDER, calcStats, cost } from './config.js';
-import { commitBuffer } from './combat.js';
+import {
+  cancelToLower,
+  commitBuffer,
+  enqueueDraw,
+  isDrawAnimating,
+  requestMove
+} from './combat.js';
 
 export function createAI() {
   return {
     idx: 0,
     stanceIdx: 0,
-    phase: 'hold', // 'hold' | 'draw'
+    phase: 'hold', // 'hold' | 'drawWait'
     timer: 1.0,
-    plan: [],
-    drawIdx: 0
+    plan: []
   };
 }
 
@@ -19,7 +24,6 @@ export function resetAI(ai, initialDelay = 1.0) {
   ai.phase = 'hold';
   ai.timer = initialDelay;
   ai.plan = [];
-  ai.drawIdx = 0;
 }
 
 export function updateAI(ai, state, cfg, dt, emitEvent) {
@@ -28,63 +32,50 @@ export function updateAI(ai, state, cfg, dt, emitEvent) {
   const opp = state.opponent;
   if (opp.stage === 'LOCKED' || opp.stage === 'RECOVERING') return;
 
+  if (ai.phase === 'drawWait') {
+    // Wait until every queued 200ms raise/draw step finishes (AI uses identical draw timing)
+    if (!isDrawAnimating(opp)) {
+      commitBuffer(state, opp, ai.plan, cfg, emitEvent);
+      ai.phase = 'hold';
+
+      if (cfg.aiMode === 'parryDrill54123' || cfg.aiMode === 'horizCheck') {
+        requestMove(opp, '1', cfg);
+        ai.timer = 1.35;
+      } else {
+        ai.stanceIdx = (ai.stanceIdx + 1) % STANCE_ORDER.length;
+        requestMove(opp, STANCE_ORDER[ai.stanceIdx], cfg);
+        ai.timer = cfg.aiMode === 'stanceParade' ? 1.55 : 1.05;
+      }
+    }
+    return;
+  }
+
   ai.timer -= dt;
   if (ai.timer > 0) return;
 
-  if (ai.phase === 'hold') {
-    const pool = AI_POOLS[cfg.aiMode] || AI_POOLS.cycle13;
-    const seqStr = pool[ai.idx % pool.length];
-    const stats = calcStats(seqStr.length);
+  const pool = AI_POOLS[cfg.aiMode] || AI_POOLS.cycle13;
+  const seqStr = pool[ai.idx % pool.length];
+  const stats = calcStats(seqStr.length);
 
-    if (opp.stam < stats.staminaCost) {
-      ai.timer = 0.4;
-      return;
-    }
-
-    ai.idx += 1;
-    ai.plan = seqStr.split('');
-    ai.drawIdx = 0;
-    opp.buffer = [];
-    opp.stage = 'DRAWING';
-    ai.phase = 'draw';
-    ai.timer = 0.08;
+  if (opp.stam < stats.staminaCost) {
+    ai.timer = 0.35;
     return;
   }
 
-  // Drawing step-by-step telegraph before locking
-  if (ai.drawIdx < ai.plan.length) {
-    const seg = ai.plan[ai.drawIdx];
-    ai.drawIdx += 1;
-    opp.buffer.push(seg);
-    opp.swordGuard = seg;
-    opp.decayTimer = cfg.decaySec;
+  ai.idx += 1;
+  ai.plan = seqStr.split('');
+  opp.buffer = ai.plan.slice();
+  opp.stage = 'DRAWING';
 
-    if (cfg.aiMode === 'parryDrill54123' || cfg.aiMode === 'horizCheck') {
-      ai.timer = 0.46;
-    } else {
-      ai.timer = 0.38;
-    }
-    return;
+  // Ensure opponent lowers first or queues cleanly through the exact 200ms FIFO stepper
+  cancelToLower(opp, cfg);
+  for (const seg of ai.plan) {
+    enqueueDraw(opp, seg, cfg, { maxQueued: cfg.maxQ + 4 });
   }
-
-  // Commit literal planned sequence
-  commitBuffer(state, opp, ai.plan, cfg, emitEvent, { stanceOverride: opp.stance });
-  ai.phase = 'hold';
-
-  if (cfg.aiMode === 'parryDrill54123') {
-    opp.desiredStance = '1';
-    ai.timer = 1.55;
-  } else if (cfg.aiMode === 'horizCheck') {
-    opp.desiredStance = '1';
-    ai.timer = 1.55;
-  } else {
-    ai.stanceIdx = (ai.stanceIdx + 1) % STANCE_ORDER.length;
-    opp.desiredStance = STANCE_ORDER[ai.stanceIdx];
-    ai.timer = cfg.aiMode === 'stanceParade' ? 1.85 : 1.3;
-  }
+  ai.phase = 'drawWait';
 }
 
-// Force an exact literal sequence (ensures opponent stamina covers the full move)
+// Force an exact literal sequence through the 200ms FIFO stepper (ensures AI stamina covers full move)
 export function forceOpponentSequence(state, seqStr, stance, cfg, emitEvent) {
   const opp = state.opponent;
   const seq = seqStr.split('');
@@ -92,11 +83,22 @@ export function forceOpponentSequence(state, seqStr, stance, cfg, emitEvent) {
   if (opp.stam < needed) {
     opp.stam = Math.min(cfg.maxStam, needed);
   }
-  opp.desiredStance = stance;
+  opp.moveTrans = null;
+  opp.moveQueue = [];
   opp.stance = stance;
+  opp.leftHeldSeg = stance;
+  opp.drawTrans = null;
+  opp.drawQueue = [];
+  opp.swordGuard = null;
   opp.queuedAttack = null;
   opp.recoverTimer = 0;
   opp.recoverDur = 0;
   opp.pendingSharedRec = 0;
-  return commitBuffer(state, opp, seq, cfg, emitEvent, { stanceOverride: stance });
+  opp.stage = 'DRAWING';
+  opp.buffer = seq.slice();
+
+  for (const seg of seq) {
+    enqueueDraw(opp, seg, cfg, { maxQueued: cfg.maxQ + 4 });
+  }
+  return commitBuffer(state, opp, seq, cfg, emitEvent);
 }

@@ -1,4 +1,4 @@
-// HUD, SVG pads, live buffer readout (muted prefix vs affordable tail), TEL strip, and Debug controls
+// HUD, SVG pads, v0.5 transition bars/queues, live buffer readout, TEL strip, and Debug controls
 import { INNER_S, calcStats, splitAffordableTail, tagMotifs } from './config.js';
 import { isPostureLocked } from './combat.js';
 
@@ -48,6 +48,34 @@ function buildPadSVG(svgNode) {
   });
   svgNode.appendChild(trail);
   return { polys, orders, trail };
+}
+
+function fmtGuardTok(v) {
+  return v === null || v === undefined ? '∅' : v;
+}
+
+function fmtMoveTelemetry(f) {
+  const qStr = f.moveQueue.length > 0 ? ` [${f.moveQueue.join(',')}]` : '';
+  if (!f.moveTrans) {
+    return f.moveQueue.length > 0 ? `IDLE${qStr}` : 'IDLE';
+  }
+  const mt = f.moveTrans;
+  return `${mt.from}→${mt.to} ${Math.round(mt.elapsedMs)}/${mt.durMs}ms${qStr}`;
+}
+
+function fmtDrawTelemetry(f) {
+  const qStr = f.drawQueue.length > 0 ? ` [${f.drawQueue.map(x => fmtGuardTok(x.to)).join(',')}]` : '';
+  if (!f.drawTrans) {
+    return f.drawQueue.length > 0 ? `IDLE${qStr}` : 'IDLE';
+  }
+  const dt = f.drawTrans;
+  return `${fmtGuardTok(dt.from)}→${fmtGuardTok(dt.to)} ${Math.round(dt.elapsedMs)}/${dt.durMs}ms${qStr}`;
+}
+
+function formatStanceBadge(st) {
+  if (st === '2') return { text: 'ST 2 +1/+1', cls: 'stance-tag front' };
+  if (st === '4') return { text: 'ST 4 -1/-1', cls: 'stance-tag back' };
+  return { text: `ST ${st}`, cls: 'stance-tag' };
 }
 
 export function createUIController(handlers) {
@@ -206,8 +234,15 @@ export function createUIController(handlers) {
     el('pStamBar').style.width = `${(p.stam / cfg.maxStam) * 100}%`;
     el('oStamBar').style.width = `${(o.stam / cfg.maxStam) * 100}%`;
 
-    el('pStanceTag').textContent = `ST ${p.stance}`;
-    el('oStanceTag').textContent = `ST ${o.stance}`;
+    const pStBadge = formatStanceBadge(p.stance);
+    const pStEl = el('pStanceTag');
+    pStEl.textContent = pStBadge.text;
+    pStEl.className = pStBadge.cls;
+
+    const oStBadge = formatStanceBadge(o.stance);
+    const oStEl = el('oStanceTag');
+    oStEl.textContent = oStBadge.text;
+    oStEl.className = oStBadge.cls;
 
     const pGc = el('pGuardChip');
     if (p.swordGuard === null) {
@@ -227,7 +262,7 @@ export function createUIController(handlers) {
       oGc.className = o.stage === 'LOCKED' ? 'guard-chip lock' : 'guard-chip';
     }
 
-    // Left pad
+    // Left pad (stance + 400ms transition bar + pending movement queue)
     const pLocked = isPostureLocked(p);
     el('leftStanceLbl').textContent = `STANCE ${p.stance}`;
     el('padLeft').classList.toggle('posture-locked', pLocked);
@@ -238,24 +273,71 @@ export function createUIController(handlers) {
     } else {
       lb.className = 'pad-badge';
     }
+
+    if (p.moveQueue.length > 0) {
+      el('leftQueuePreview').textContent = `Q: ${p.moveQueue.join('→')}`;
+    } else {
+      el('leftQueuePreview').innerHTML = '&nbsp;';
+    }
+
+    const lFill = el('leftTransFill');
+    const lLbl = el('leftTransLbl');
+    if (p.moveTrans) {
+      const pct = Math.min(100, (p.moveTrans.elapsedMs / Math.max(1, p.moveTrans.durMs)) * 100);
+      lFill.style.width = `${pct}%`;
+      lFill.classList.toggle('flipped', p.moveTrans.flipped);
+      lLbl.textContent = `${p.moveTrans.from}→${p.moveTrans.to} ${Math.round(p.moveTrans.elapsedMs)}/${p.moveTrans.durMs}`;
+    } else {
+      lFill.style.width = '0%';
+      lFill.classList.remove('flipped');
+      lLbl.textContent = '';
+    }
+
+    const pendingSet = new Set(p.moveQueue);
+    if (p.moveTrans && !p.moveTrans.flipped) pendingSet.add(p.moveTrans.to);
     ['1', '2', '3', '4', '5'].forEach(id => {
-      leftSvg.polys[id].setAttribute('class', `seg-poly${p.stance === id ? ` active-stance-${id}` : ''}`);
+      const cls = ['seg-poly'];
+      if (p.stance === id) cls.push(`active-stance-${id}`);
+      else if (pendingSet.has(id)) cls.push('pending-stance');
+      leftSvg.polys[id].setAttribute('class', cls.join(' '));
     });
 
     // Right pad: rolling buffer split into muted unaffordable prefix vs bright affordable tail
-    const activeRaw = p.queuedAttack ? p.queuedAttack.seq : p.buffer;
-    const split = splitAffordableTail(activeRaw, p.stam);
+    const activeRaw = p.queuedAttack ? p.queuedAttack.seq : (p.stage === 'LOCKED' && p.activeAttack ? p.activeAttack.seq : p.buffer);
+    const isPreviewingLocked = p.stage === 'LOCKED' && p.activeAttack !== null;
+    const split = isPreviewingLocked
+      ? { prefix: [], tail: p.activeAttack.seq, cost: p.activeAttack.stats.staminaCost, q: p.activeAttack.stats.q }
+      : splitAffordableTail(activeRaw, p.stam);
     const orderMap = {};
     split.tail.forEach((s, i) => { orderMap[s] = i + 1; });
 
     ['1', '2', '3', '4', '5'].forEach(id => {
-      rightSvg.polys[id].classList.toggle('active-sword', p.swordGuard === id && p.stage !== 'LOCKED');
+      rightSvg.polys[id].classList.toggle('active-sword', p.swordGuard === id && !isPreviewingLocked);
       rightSvg.polys[id].classList.toggle('visited-sword', split.tail.includes(id));
       rightSvg.orders[id].textContent = orderMap[id] || '';
     });
     rightSvg.trail.setAttribute('points', inputSnap.rightTrailPts.join(' '));
 
     renderBufReadout(split.prefix, split.tail, Boolean(p.queuedAttack));
+
+    // FIFO draw queue preview next to buffer readout
+    el('rightQueuePreview').textContent =
+      p.drawQueue.length > 0 ? `Q:${p.drawQueue.map(x => fmtGuardTok(x.to)).join('')}` : '';
+
+    // 200ms universal sword raise/draw/lower transition bar
+    const rFill = el('rightTransFill');
+    const rLbl = el('rightTransLbl');
+    if (p.drawTrans) {
+      const pct = Math.min(100, (p.drawTrans.elapsedMs / Math.max(1, p.drawTrans.durMs)) * 100);
+      rFill.style.width = `${pct}%`;
+      rFill.classList.toggle('lower', p.drawTrans.kind === 'lower');
+      rFill.classList.toggle('flipped', p.drawTrans.flipped);
+      rLbl.textContent = `${fmtGuardTok(p.drawTrans.from)}→${fmtGuardTok(p.drawTrans.to)} ${Math.round(p.drawTrans.elapsedMs)}/${p.drawTrans.durMs}`;
+    } else {
+      rFill.style.width = '0%';
+      rFill.classList.remove('lower', 'flipped');
+      rLbl.textContent = '';
+    }
 
     // Discard flash chip on FIFO overflow (>5)
     const dc = el('discardChip');
@@ -266,8 +348,8 @@ export function createUIController(handlers) {
       dc.classList.remove('show');
     }
 
-    // Reset-on-input inactivity decay indicator (radial ring + top edge bar)
-    const decayPct = activeRaw.length > 0 && !p.queuedAttack && cfg.decaySec > 0
+    // Reset-on-input inactivity decay indicator (paused automatically while drawTrans/drawQueue animate)
+    const decayPct = p.buffer.length > 0 && !p.queuedAttack && !isPreviewingLocked && cfg.decaySec > 0
       ? Math.max(0, Math.min(1, p.decayTimer / cfg.decaySec))
       : 0;
     decayRingSvg.setAttribute('stroke-dashoffset', String(RING_CIRC * (1 - decayPct)));
@@ -292,7 +374,8 @@ export function createUIController(handlers) {
       rb.textContent = 'QUEUED';
       rb.className = 'pad-badge show queued';
     } else if (p.stage === 'LOCKED') {
-      rb.textContent = 'LOCKED';
+      const ph = p.activeAttack?.phase;
+      rb.textContent = ph === 'moveFinish' ? 'LOCK·MV' : ph === 'drawFinish' ? 'LOCK·DR' : 'LOCKED';
       rb.className = 'pad-badge show warn';
     } else if (p.stage === 'RECOVERING') {
       rb.textContent = 'RECOVER';
@@ -306,16 +389,19 @@ export function createUIController(handlers) {
     const oSeq = o.stage === 'LOCKED' && o.activeAttack ? o.activeAttack.seq : o.buffer;
     const oStr = oSeq.join('') || '-';
     el('oStageDot').className = `stage-dot ${o.stage}`;
-    el('oPillText').textContent = `${o.stance} · ${o.stage === 'LOCKED' ? oStr : (oSeq.join('→') || '-')} · ${o.stage}`;
+    const oStageLbl = o.stage === 'LOCKED' && o.activeAttack
+      ? (o.activeAttack.phase === 'strike' ? 'STRIKE' : o.activeAttack.phase === 'drawFinish' ? 'DRAWING' : 'LOCK·MV')
+      : o.stage;
+    el('oPillText').textContent = `${o.stance} · ${o.stage === 'LOCKED' ? oStr : (oSeq.join('→') || '-')} · ${oStageLbl}`;
     el('oPillBar').style.width =
-      o.stage === 'LOCKED' && o.activeAttack
+      o.stage === 'LOCKED' && o.activeAttack && o.activeAttack.phase === 'strike'
         ? `${Math.min(100, (1 - o.lockTimer / o.activeAttack.stats.speed) * 100)}%`
         : '0%';
 
-    // Live raw / committed tail strings for TEL strip & Debug Drawer
+    // Live telemetry strings for TEL strip & Debug Drawer
     const liveRawStr = activeRaw.length > 0 ? activeRaw.join('') : (state.lastCommitInfo.rawBuffer || '-');
     const liveTailStr =
-      p.stage === 'LOCKED' && p.activeAttack
+      isPreviewingLocked
         ? p.activeAttack.seqStr
         : activeRaw.length > 0
           ? (split.tail.join('') || 'CANCEL')
@@ -323,32 +409,46 @@ export function createUIController(handlers) {
     const refStr = state.lastRefundInfo
       ? `${state.lastRefundInfo.who} ${state.lastRefundInfo.beforeRefund.toFixed(1)}→${state.lastRefundInfo.afterRefund.toFixed(1)} (+${state.lastRefundInfo.refund.toFixed(1)})`
       : '-';
+    const pMoveStr = fmtMoveTelemetry(p);
+    const pDrawStr = fmtDrawTelemetry(p);
+    const oMoveStr = fmtMoveTelemetry(o);
+    const oDrawStr = fmtDrawTelemetry(o);
+    const pPhaseStr = p.queuedAttack
+      ? 'QUEUED'
+      : p.stage === 'LOCKED' && p.activeAttack
+        ? p.activeAttack.phase.toUpperCase()
+        : p.stage;
 
     if (cfg.showTel) {
+      el('telMove').textContent = `M:${pMoveStr}`;
+      el('telDraw').textContent = `D:${pDrawStr}`;
       el('telEnemy').textContent = `E:${oStr}`;
       el('telRaw').textContent = `RAW:${liveRawStr}`;
       el('telTail').textContent = `TAIL:${liveTailStr}`;
-      el('telOrbit').textContent = `Δx:${state.orbitDeltaX} ω:${state.orbitOmegaDeg}°/s`;
+      el('telOrbit').textContent = `Δx:${state.orbitDeltaX.toFixed(2)} ω:${state.orbitOmegaDeg.toFixed(0)}°/s`;
       el('telGuard').textContent = `G:${p.swordGuard === null ? 'NULL' : p.swordGuard}`;
+      el('telPhase').textContent = `P:${pPhaseStr}`;
       el('telRefund').textContent = `REF:${refStr}`;
     }
 
     // Debug drawer live readout
     if (!el('debugDrawer').classList.contains('hidden')) {
-      const pSeq = p.stage === 'LOCKED' && p.activeAttack ? p.activeAttack.seq : split.tail;
+      const pSeq = isPreviewingLocked ? p.activeAttack.seq : split.tail;
       el('dbgPShort').textContent = `${p.stance} ${pSeq.join('') || '-'} (q=${pSeq.length})`;
       el('dbgPBuffer').textContent = `RAW: ${liveRawStr} | TAIL: ${liveTailStr}`;
-      el('dbgPState').textContent = `${p.stage} · G: ${p.swordGuard === null ? 'NULL' : p.swordGuard}`;
+      el('dbgPState').textContent = `${pPhaseStr} · G: ${p.swordGuard === null ? 'NULL' : p.swordGuard}`;
+      el('dbgPTrans').textContent = `M:${pMoveStr} | D:${pDrawStr}`;
       el('dbgPStats').textContent = `HP ${Math.ceil(p.hp)} · ST ${p.stam.toFixed(1)}`;
       renderMotifs('dbgPMotifs', tagMotifs(p.stance, pSeq), true);
 
       el('dbgOShort').textContent = `${o.stance} ${oStr} (q=${oSeq.length})`;
-      el('dbgOState').textContent = `${o.stage} · G: ${o.swordGuard === null ? 'NULL' : o.swordGuard}`;
+      el('dbgOState').textContent = `${oStageLbl} · G: ${o.swordGuard === null ? 'NULL' : o.swordGuard}`;
+      el('dbgOTrans').textContent = `M:${oMoveStr} | D:${oDrawStr}`;
       el('dbgOStats').textContent = `HP ${Math.ceil(o.hp)} · ST ${o.stam.toFixed(1)}`;
       renderMotifs('dbgOMotifs', tagMotifs(o.stance, oSeq), false);
 
       el('orbitCheckTxt').textContent =
-        `Orbit: Δx ${state.orbitDeltaX} · ω ${state.orbitOmegaDeg}°/s · ${sceneTel.orbitDeg.toFixed(0)}° (xP:${state.xP} xE:${state.xE})`;
+        `Orbit: Δx ${state.orbitDeltaX.toFixed(2)} · ω ${state.orbitOmegaDeg.toFixed(0)}°/s · ${sceneTel.orbitDeg.toFixed(0)}° (xP:${state.xP.toFixed(2)} xE:${state.xE.toFixed(2)})`;
       const xDiff = Math.abs(sceneTel.targetX - sceneTel.tipX);
       el('xCheckTxt').textContent =
         `X-Check: targetX ${sceneTel.targetX.toFixed(2)} | tipX ${sceneTel.tipX.toFixed(2)}`;
@@ -390,6 +490,16 @@ export function createUIController(handlers) {
   el('chkText').addEventListener('change', e => handlers.onToggleText?.(e.target.checked));
   el('chkJuice').addEventListener('change', e => handlers.onToggleJuice?.(e.target.checked));
 
+  el('rngMoveMs').addEventListener('input', e => {
+    const val = Number(e.target.value);
+    el('lblMoveMs').textContent = String(val);
+    handlers.onMoveStepMs?.(val);
+  });
+  el('rngDrawMs').addEventListener('input', e => {
+    const val = Number(e.target.value);
+    el('lblDrawMs').textContent = String(val);
+    handlers.onDrawStepMs?.(val);
+  });
   el('rngOrbit').addEventListener('input', e => {
     const val = Number(e.target.value);
     el('lblOrbit').textContent = String(val);

@@ -1,4 +1,5 @@
-// Three.js r128 Dusk Citadel Courtyard, duelGroup orbit rig, models, world-space ribbons, and VFX
+// Three.js r128 Dusk Citadel Courtyard, duelGroup orbit rig, v0.5 smooth 400ms/200ms interpolation,
+// world-space blade ribbons, midpoint flip cues, and VFX
 import { INNER_S, stanceMod } from './config.js';
 
 const OPP_BASE_X = 0.0;
@@ -23,9 +24,23 @@ export function getSegmentDuelPos(seg, isPlayer) {
   }
   if (seg === '3') return new THREE.Vector3(anchorX - span, 1.38, anchorZ); // screen-LEFT (-X)
   if (seg === '5') return new THREE.Vector3(anchorX + span, 1.38, anchorZ); // screen-RIGHT (+X)
-  if (seg === '2') return new THREE.Vector3(anchorX, 1.38 + 0.80 * yScale, anchorZ); // UP
-  if (seg === '4') return new THREE.Vector3(anchorX, 1.38 - 0.76 * yScale, anchorZ); // DOWN
+  if (seg === '2') return new THREE.Vector3(anchorX, 1.38 + 0.80 * yScale, anchorZ); // UP / FRONT
+  if (seg === '4') return new THREE.Vector3(anchorX, 1.38 - 0.76 * yScale, anchorZ); // DOWN / BACK
   return new THREE.Vector3(anchorX, 1.38, anchorZ + (isPlayer ? -0.14 : 0.18)); // MID (1)
+}
+
+function getStancePoseParams(st, isPlayer) {
+  const dirZ = isPlayer ? -1 : 1;
+  if (st === '3') return { dx: -0.82, dz: 0.0, pelY: 0.86, tiltX: 0.0, tiltZ: -0.22 };
+  if (st === '5') return { dx: 0.82, dz: 0.0, pelY: 0.86, tiltX: 0.0, tiltZ: 0.22 };
+  if (st === '2') return { dx: 0.0, dz: 0.62 * dirZ, pelY: 0.80, tiltX: 0.36 * dirZ, tiltZ: 0.0 };
+  if (st === '4') return { dx: 0.0, dz: -0.54 * dirZ, pelY: 0.90, tiltX: -0.32 * dirZ, tiltZ: 0.0 };
+  return { dx: 0.0, dz: 0.0, pelY: 0.94, tiltX: 0.0, tiltZ: 0.0 };
+}
+
+function easeInOutQuad(t) {
+  const c = Math.min(1, Math.max(0, t));
+  return c < 0.5 ? 2 * c * c : 1 - Math.pow(-2 * c + 2, 2) / 2;
 }
 
 function makeFlagstoneTextures() {
@@ -429,6 +444,9 @@ export function createSceneController(canvas, initialCfg) {
   const tmpLookWorld = new THREE.Vector3();
   const tmpTipDuel = new THREE.Vector3();
   const tmpHandPos = new THREE.Vector3();
+  const tmpTargetPos = new THREE.Vector3();
+  const tmpFromPos = new THREE.Vector3();
+  const tmpToPos = new THREE.Vector3();
   const tmpDir = new THREE.Vector3();
   const UP_AXIS = new THREE.Vector3(0, 1, 0);
 
@@ -444,7 +462,7 @@ export function createSceneController(canvas, initialCfg) {
     renderer.setSize(w, h);
   }
 
-  // Carved 5-segment ground stance ring under opponent
+  // Carved 5-segment ground stance ring under opponent (highlights active & mid-transition goal)
   const oppRingGroup = new THREE.Group();
   oppRingGroup.position.set(OPP_BASE_X, 0.025, OPP_BASE_Z);
   const oppRingSegs = {};
@@ -471,17 +489,21 @@ export function createSceneController(canvas, initialCfg) {
   });
   duelGroup.add(oppRingGroup);
 
-  function updateOppRing(oppSt, plySt) {
-    const mod = stanceMod(plySt, oppSt);
-    const activeCol = mod === 1 ? 0x4cc9f0 : (mod === -1 ? 0x34d399 : 0xe63946);
+  function updateOppRing(opp, plySt) {
+    const mod = stanceMod(plySt, opp.stance);
+    const activeCol = mod > 0 ? 0x4cc9f0 : (mod < 0 ? 0x34d399 : 0xe63946);
+    const moveGoal = opp.moveTrans && !opp.moveTrans.flipped ? opp.moveTrans.to : null;
+    const flipPulse = opp.moveFlipCue > 0 ? opp.moveFlipCue / 0.22 : 0;
+
     ['1', '2', '3', '4', '5'].forEach(id => {
       const m = oppRingSegs[id];
-      const on = id === oppSt;
-      m.position.y = on ? 0.036 : 0.0;
-      m.material.opacity = on ? 0.86 : 0.24;
-      m.material.color.setHex(on ? activeCol : 0x262030);
-      m.material.emissive.setHex(on ? activeCol : 0x100c18);
-      m.material.emissiveIntensity = on ? 0.95 : 0.06;
+      const on = id === opp.stance;
+      const incoming = id === moveGoal;
+      m.position.y = on ? 0.036 + flipPulse * 0.018 : (incoming ? 0.016 : 0.0);
+      m.material.opacity = on ? 0.88 : (incoming ? 0.48 : 0.22);
+      m.material.color.setHex(on ? activeCol : (incoming ? 0xf5cc7a : 0x262030));
+      m.material.emissive.setHex(on ? activeCol : (incoming ? 0xd4a656 : 0x100c18));
+      m.material.emissiveIntensity = on ? (0.95 + flipPulse * 0.55) : (incoming ? 0.42 : 0.06);
     });
   }
 
@@ -503,8 +525,11 @@ export function createSceneController(canvas, initialCfg) {
       opacity: isPlayer ? op : 1.0,
       depthWrite: !isPlayer
     });
+    const trimBaseHex = isPlayer ? 0x4cc9f0 : 0xd4a656;
     const trimMat = new THREE.MeshStandardMaterial({
-      color: isPlayer ? 0x4cc9f0 : 0xd4a656,
+      color: trimBaseHex,
+      emissive: 0x000000,
+      emissiveIntensity: 0.0,
       roughness: 0.28,
       metalness: 0.82,
       transparent: isPlayer,
@@ -770,14 +795,14 @@ export function createSceneController(canvas, initialCfg) {
     }
 
     return {
-      update(showArcs, seq, stage, progress, timeSec) {
+      update(showArcs, seq, stage, progress, isStrikePhase, timeSec) {
         if (!showArcs || !seq || seq.length === 0 || (stage !== 'DRAWING' && stage !== 'LOCKED')) {
           if (lastKey !== '') clear();
           return;
         }
         const isLock = stage === 'LOCKED';
         const colHex = isPlayer ? (isLock ? '#7dd3fc' : '#4cc9f0') : (isLock ? '#ff4d3d' : '#f5cc7a');
-        const key = `${seq.join('')}|${stage}`;
+        const key = `${seq.join('')}|${stage}|${isStrikePhase ? 1 : 0}`;
 
         if (key !== lastKey) {
           clear();
@@ -790,7 +815,7 @@ export function createSceneController(canvas, initialCfg) {
               new THREE.MeshBasicMaterial({
                 color: new THREE.Color(colHex),
                 transparent: true,
-                opacity: isLock ? 0.92 : 0.48
+                opacity: isStrikePhase ? 0.94 : (isLock ? 0.72 : 0.46)
               })
             );
             grp.add(tube);
@@ -816,7 +841,7 @@ export function createSceneController(canvas, initialCfg) {
           endRing.scale.set(pulse, pulse, 1);
         }
 
-        if (isLock) {
+        if (isStrikePhase) {
           bead.visible = true;
           if (activeCurve) {
             bead.position.copy(activeCurve.getPoint(THREE.MathUtils.clamp(progress, 0, 1)));
@@ -869,32 +894,37 @@ export function createSceneController(canvas, initialCfg) {
   }
 
   function updateRig(rig, f, orbitOmegaDeg, dt, timeSec) {
-    const k = Math.min(1, dt * 12);
-    let dx = 0;
-    let dz = 0;
-    let tiltX = 0;
-    let tiltZ = 0;
-    let pelY = 0.94;
-    const st = f.stance;
-    const dirZ = rig.isPlayer ? -1 : 1;
+    // 1. Body posture strictly tracks the 400ms moveTrans (zero instant snapping)
+    let pose;
+    if (f.moveTrans) {
+      const pFrom = getStancePoseParams(f.moveTrans.from, rig.isPlayer);
+      const pTo = getStancePoseParams(f.moveTrans.to, rig.isPlayer);
+      const t = easeInOutQuad(f.moveTrans.elapsedMs / Math.max(1, f.moveTrans.durMs));
+      pose = {
+        dx: THREE.MathUtils.lerp(pFrom.dx, pTo.dx, t),
+        dz: THREE.MathUtils.lerp(pFrom.dz, pTo.dz, t),
+        pelY: THREE.MathUtils.lerp(pFrom.pelY, pTo.pelY, t),
+        tiltX: THREE.MathUtils.lerp(pFrom.tiltX, pTo.tiltX, t),
+        tiltZ: THREE.MathUtils.lerp(pFrom.tiltZ, pTo.tiltZ, t)
+      };
+    } else {
+      pose = getStancePoseParams(f.stance, rig.isPlayer);
+    }
 
-    if (st === '3') { dx = -0.82; pelY = 0.86; tiltZ = -0.22; }
-    else if (st === '5') { dx = 0.82; pelY = 0.86; tiltZ = 0.22; }
-    else if (st === '2') { dz = 0.62 * dirZ; pelY = 0.80; tiltX = 0.36 * dirZ; }
-    else if (st === '4') { dz = -0.54 * dirZ; pelY = 0.90; tiltX = -0.32 * dirZ; }
-
-    // Subtle pivoting footwork when orbited while stance is centered or LOCKED
-    const isPivoting = Math.abs(orbitOmegaDeg) > 0.5 && (st === '1' || st === '2' || st === '4' || f.stage === 'LOCKED');
-    const pivotAmp = isPivoting ? Math.min(1, Math.abs(orbitOmegaDeg) / 20) : 0;
+    // Subtle pivoting footwork when orbiting OR stepping through a 400ms stance move
+    const isStepping = f.moveTrans !== null;
+    const isPivoting = isStepping || (Math.abs(orbitOmegaDeg) > 0.5 && (f.stance === '1' || f.stance === '2' || f.stance === '4' || f.stage === 'LOCKED'));
+    const pivotAmp = isStepping ? 0.9 : (isPivoting ? Math.min(1, Math.abs(orbitOmegaDeg) / 20) : 0);
     const stepSin = Math.sin(orbitStepPhase + (rig.isPlayer ? 0 : Math.PI));
     const bob = isPivoting ? Math.abs(stepSin) * 0.028 * pivotAmp : 0;
     const breath = Math.sin(timeSec * 2.1 + (rig.isPlayer ? 0 : 1.5)) * 0.018;
 
-    rig.curPos.x = THREE.MathUtils.lerp(rig.curPos.x, rig.baseX + dx, k);
-    rig.curPos.z = THREE.MathUtils.lerp(rig.curPos.z, rig.baseZ + dz, k);
-    rig.curPelvisY = THREE.MathUtils.lerp(rig.curPelvisY, pelY + breath + bob, k);
-    rig.curTiltX = THREE.MathUtils.lerp(rig.curTiltX, tiltX, k);
-    rig.curTiltZ = THREE.MathUtils.lerp(rig.curTiltZ, tiltZ, k);
+    const bodyFollow = f.moveTrans ? Math.min(1, dt * 28) : Math.min(1, dt * 16);
+    rig.curPos.x = THREE.MathUtils.lerp(rig.curPos.x, rig.baseX + pose.dx, bodyFollow);
+    rig.curPos.z = THREE.MathUtils.lerp(rig.curPos.z, rig.baseZ + pose.dz, bodyFollow);
+    rig.curPelvisY = THREE.MathUtils.lerp(rig.curPelvisY, pose.pelY + breath + bob, bodyFollow);
+    rig.curTiltX = THREE.MathUtils.lerp(rig.curTiltX, pose.tiltX, bodyFollow);
+    rig.curTiltZ = THREE.MathUtils.lerp(rig.curTiltZ, pose.tiltZ, bodyFollow);
 
     rig.root.position.set(rig.curPos.x, 0, rig.curPos.z);
     rig.pelvis.position.y = rig.curPelvisY;
@@ -913,34 +943,56 @@ export function createSceneController(canvas, initialCfg) {
       sg.rotation.z = Math.sin(timeSec * 2.2 + i) * 0.05 - rig.curTiltZ * 0.4 - (orbitOmegaDeg / 45) * 0.08;
     });
 
+    // Midpoint stance flip visual cue on armor trim
+    const moveCue = f.moveFlipCue > 0 ? f.moveFlipCue / 0.22 : 0;
+    rig.trimMat.emissive.setHex(moveCue > 0 ? 0xf5cc7a : 0x000000);
+    rig.trimMat.emissiveIntensity = moveCue * 0.72;
     rig.flash(f.hitFlash > 0 ? 0xe63946 : 0x000000, f.hitFlash > 0 ? 0.95 : 0.0);
 
-    // Weapon tip target in duel-rig local space (lowered when swordGuard === null)
-    let targetPos;
-    if (f.stage === 'LOCKED' && f.activeAttack) {
+    // 2. Blade target strictly respects 200ms drawTrans (raise / draw / lower) & sequential strike phase
+    const drawCue = f.drawFlipCue > 0 ? f.drawFlipCue / 0.16 : 0;
+    if (f.stage === 'LOCKED' && f.activeAttack && f.activeAttack.phase === 'strike') {
       const seq = f.activeAttack.seq;
       const prog = THREE.MathUtils.clamp(1 - f.lockTimer / Math.max(0.01, f.activeAttack.stats.speed), 0, 1);
       if (seq.length === 1) {
-        targetPos = getSegmentDuelPos(seq[0], rig.isPlayer);
+        tmpTargetPos.copy(getSegmentDuelPos(seq[0], rig.isPlayer));
       } else {
         const curve = new THREE.CatmullRomCurve3(seq.map(s => getSegmentDuelPos(s, rig.isPlayer)), false, 'centripetal', 0.22);
-        targetPos = curve.getPoint(prog);
+        tmpTargetPos.copy(curve.getPoint(prog));
       }
-      rig.bladeMat.emissiveIntensity = 0.85;
-      rig.edgeMat.opacity = 0.95;
-    } else if (f.swordGuard !== null && (f.stage === 'DRAWING' || f.stage === 'RECOVERING')) {
-      targetPos = getSegmentDuelPos(f.swordGuard, rig.isPlayer);
-      rig.bladeMat.emissiveIntensity = 0.48;
-      rig.edgeMat.opacity = 0.72;
+      rig.bladeMat.emissiveIntensity = 0.88;
+      rig.edgeMat.opacity = 0.96;
+    } else if (f.drawTrans) {
+      const dtObj = f.drawTrans;
+      const t = easeInOutQuad(dtObj.elapsedMs / Math.max(1, dtObj.durMs));
+      tmpFromPos.copy(getSegmentDuelPos(dtObj.from, rig.isPlayer));
+      tmpToPos.copy(getSegmentDuelPos(dtObj.to, rig.isPlayer));
+      tmpTargetPos.copy(tmpFromPos).lerp(tmpToPos, t);
+
+      const guardActive = f.swordGuard !== null;
+      rig.bladeMat.emissiveIntensity = (guardActive ? 0.44 : 0.14) + drawCue * 0.48;
+      rig.edgeMat.opacity = (guardActive ? 0.68 : 0.24) + drawCue * 0.28;
+    } else if (f.swordGuard !== null) {
+      tmpTargetPos.copy(getSegmentDuelPos(f.swordGuard, rig.isPlayer));
+      rig.bladeMat.emissiveIntensity = 0.48 + drawCue * 0.42;
+      rig.edgeMat.opacity = 0.72 + drawCue * 0.22;
     } else {
-      targetPos = getSegmentDuelPos(null, rig.isPlayer);
+      tmpTargetPos.copy(getSegmentDuelPos(null, rig.isPlayer));
       rig.bladeMat.emissiveIntensity = 0.05;
       rig.edgeMat.opacity = 0.14;
     }
 
-    if (!rig.isPlayer) lastOppTargetX = targetPos.x;
+    const tipScale = 1.0 + drawCue * 0.65;
+    rig.tipMarker.scale.set(tipScale, tipScale, tipScale);
 
-    rig.curTipDuel.lerp(targetPos, Math.min(1, dt * 16));
+    if (!rig.isPlayer) lastOppTargetX = tmpTargetPos.x;
+
+    // Tight tracking so visual blade matches 200ms midpoint timings and X-Check stays OK
+    const bladeFollow = f.drawTrans || (f.stage === 'LOCKED' && f.activeAttack?.phase === 'strike')
+      ? Math.min(1, dt * 36)
+      : Math.min(1, dt * 20);
+    rig.curTipDuel.lerp(tmpTargetPos, bladeFollow);
+
     tmpHandPos.set(
       rig.curPos.x + (rig.isPlayer ? 0.28 : 0.34),
       rig.curPelvisY + 0.34,
@@ -976,7 +1028,8 @@ export function createSceneController(canvas, initialCfg) {
     // Advance common-center orbit rig and refresh camera world vectors
     duelGroup.rotation.y = state.orbitAngle;
     lastOrbitDeg = ((state.orbitAngle * 180) / Math.PI) % 360;
-    orbitStepPhase += dt * (Math.abs(state.orbitOmegaDeg) * 0.24 + 0.01);
+    const anyMove = state.player.moveTrans !== null || state.opponent.moveTrans !== null;
+    orbitStepPhase += dt * (Math.abs(state.orbitOmegaDeg) * 0.24 + (anyMove ? 6.2 : 0.01));
 
     // Camera shake & FOV kick in duelGroup local frame
     camera.position.set(BASE_CAM_POS.x, BASE_CAM_POS.y, BASE_CAM_POS.z);
@@ -1002,29 +1055,21 @@ export function createSceneController(canvas, initialCfg) {
     camera.lookAt(tmpLookWorld);
     camera.getWorldPosition(tmpCamWorld);
 
-    updateOppRing(state.opponent.stance, state.player.stance);
+    updateOppRing(state.opponent, state.player.stance);
     updateRig(oppRig, state.opponent, state.orbitOmegaDeg, dt, timeSec);
     updateRig(playerRig, state.player, state.orbitOmegaDeg, dt, timeSec);
 
-    const oSeq =
-      state.opponent.stage === 'LOCKED' && state.opponent.activeAttack
-        ? state.opponent.activeAttack.seq
-        : state.opponent.buffer;
-    const oProg =
-      state.opponent.stage === 'LOCKED' && state.opponent.activeAttack
-        ? 1 - state.opponent.lockTimer / Math.max(0.01, state.opponent.activeAttack.stats.speed)
-        : 0;
-    oppArc.update(cfg.showArcs, oSeq, state.opponent.stage, oProg, timeSec);
+    const oAtk = state.opponent.activeAttack;
+    const oSeq = state.opponent.stage === 'LOCKED' && oAtk ? oAtk.seq : state.opponent.buffer;
+    const oStrike = state.opponent.stage === 'LOCKED' && oAtk?.phase === 'strike';
+    const oProg = oStrike ? 1 - state.opponent.lockTimer / Math.max(0.01, oAtk.stats.speed) : 0;
+    oppArc.update(cfg.showArcs, oSeq, state.opponent.stage, oProg, oStrike, timeSec);
 
-    const pSeq =
-      state.player.stage === 'LOCKED' && state.player.activeAttack
-        ? state.player.activeAttack.seq
-        : state.player.buffer;
-    const pProg =
-      state.player.stage === 'LOCKED' && state.player.activeAttack
-        ? 1 - state.player.lockTimer / Math.max(0.01, state.player.activeAttack.stats.speed)
-        : 0;
-    playerArc.update(cfg.showArcs, pSeq, state.player.stage, pProg, timeSec);
+    const pAtk = state.player.activeAttack;
+    const pSeq = state.player.stage === 'LOCKED' && pAtk ? pAtk.seq : state.player.buffer;
+    const pStrike = state.player.stage === 'LOCKED' && pAtk?.phase === 'strike';
+    const pProg = pStrike ? 1 - state.player.lockTimer / Math.max(0.01, pAtk.stats.speed) : 0;
+    playerArc.update(cfg.showArcs, pSeq, state.player.stage, pProg, pStrike, timeSec);
 
     // Update sparks & shockwave rings
     for (let i = sparks.length - 1; i >= 0; i--) {

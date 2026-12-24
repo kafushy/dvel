@@ -1,4 +1,4 @@
-// Tuning constants, wheel-graph adjacency, formulas, and motif taxonomy (pure JS)
+// Tuning constants, wheel-graph adjacency, v0.5 transition timing, and decomposed stance math (pure JS)
 
 export const DEFAULT_CFG = Object.freeze({
   maxHp: 20,
@@ -6,7 +6,10 @@ export const DEFAULT_CFG = Object.freeze({
   maxQ: 5,
   stamRegen: 1.0,
   decaySec: 1.0,
-  orbitSpeedDeg: 20, // k = 20 deg/s slow, 40 deg/s fast (|deltaX| = 2)
+  moveStepMs: 400,      // Universal stance step: 200ms current + 200ms goal
+  drawStepMs: 200,      // Universal sword raise/draw/lower step: 100ms current + 100ms goal
+  transitionSplit: 0.5, // Logical midpoint flip ratio
+  orbitSpeedDeg: 20,    // k = 20°/s slow, 40°/s fast (|deltaX| = 2)
   playerOpacity: 0.42,
   aiMode: 'cycle13',
   showArcs: true,
@@ -24,7 +27,7 @@ export const INNER_S = 0.34;
 export const INTERP_STEPS = 16;
 export const MUTUAL_WINDOW_SEC = 0.08;
 
-// Wheel-graph adjacency (direct opposite jumps 24, 42, 35, 53 are impossible)
+// Wheel-graph adjacency (direct opposite jumps 24, 42, 35, 53 are impossible in sword paths)
 export const ADJ = Object.freeze({
   '1': Object.freeze(['2', '3', '4', '5']),
   '2': Object.freeze(['1', '3', '5']),
@@ -43,6 +46,10 @@ export const OPP_SEG = Object.freeze({
   '3': '5',
   '5': '3'
 });
+
+export function isOpposite(a, b) {
+  return Boolean(a && b && OPP_SEG[a] === b);
+}
 
 export const ROW_Y = Object.freeze({
   '4': -1,
@@ -98,17 +105,37 @@ export function splitAffordableTail(buffer, stamina) {
   };
 }
 
-// 5x5 symmetric screen-space Tracking / Evasion matrix (attSt, defSt)
-export function stanceMod(attSt, defSt) {
-  if (attSt === '1' && defSt === '1') return 1;
-  if ((attSt === '2' && defSt === '4') || (attSt === '4' && defSt === '2')) return 1;
+// v0.5 Decomposed 5x5 Stance Modifiers:
+// 1. Lateral Tracking/Evasion: ONLY 3 and 5 (1 vs 1 = 0)
+export function lateralMod(attSt, defSt) {
   if ((attSt === '3' && defSt === '3') || (attSt === '5' && defSt === '5')) return 1;
-  if ((attSt === '2' && defSt === '2') || (attSt === '4' && defSt === '4')) return -1;
   if ((attSt === '3' && defSt === '5') || (attSt === '5' && defSt === '3')) return -1;
   return 0;
 }
 
-// Naming-only motif taxonomy (no gameplay modifiers in v0.4)
+// 2. Depth Stance Archetypes: 2 = Glass Cannon (+1 dealt / +1 received), 4 = Stone Wall (-1 dealt / -1 received)
+export function depthAtkMod(attSt) {
+  if (attSt === '2') return 1;
+  if (attSt === '4') return -1;
+  return 0;
+}
+
+export function depthDefMod(defSt) {
+  if (defSt === '2') return 1;
+  if (defSt === '4') return -1;
+  return 0;
+}
+
+export function depthMod(attSt, defSt) {
+  return depthAtkMod(attSt) + depthDefMod(defSt);
+}
+
+// Combined 5x5 modifier (attSt, defSt)
+export function stanceMod(attSt, defSt) {
+  return lateralMod(attSt, defSt) + depthMod(attSt, defSt);
+}
+
+// Naming-only motif taxonomy (no gameplay modifiers in v0.5)
 export function tagMotifs(stance, seq) {
   const tags = [];
   const q = seq ? seq.length : 0;
