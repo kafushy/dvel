@@ -1,4 +1,4 @@
-// Entry point (v0.5): connects config, audio, combat, ai, input, scene, and ui
+// Entry point: connects config, audio, combat, ai, input, scene, and ui (v0.5 + v0.6 Stage Manager)
 import { createConfig } from './config.js';
 import { SoundFX } from './audio.js';
 import { createMatchState, stepCombat } from './combat.js';
@@ -27,6 +27,22 @@ function boot() {
     onToggleTel(next) {
       cfg.showTel = typeof next === 'boolean' ? next : !cfg.showTel;
       ui.setTelVisible(cfg.showTel);
+    },
+    onArenaChange(id) {
+      if (sceneCtrl?.setArena(id)) {
+        cfg.defaultArena = id;
+      }
+    },
+    onPlayerModelChange(id) {
+      if (sceneCtrl?.setFighterModel('player', id)) {
+        cfg.defaultPlayerModel = id;
+        sceneCtrl.setPlayerOpacity(cfg.playerOpacity);
+      }
+    },
+    onOppModelChange(id) {
+      if (sceneCtrl?.setFighterModel('opponent', id)) {
+        cfg.defaultOppModel = id;
+      }
     },
     onAiMode(mode) {
       cfg.aiMode = mode;
@@ -81,10 +97,12 @@ function boot() {
         sfx.tick();
         break;
       case 'moveFlip':
-        if (ev.fighter.isPlayer) sfx.moveStep();
+        if (ev.fighter?.isPlayer) sfx.moveStep?.();
         break;
       case 'drawFlip':
-        if (ev.fighter.isPlayer) sfx.drawStep(ev.kind);
+        if (ev.fighter?.isPlayer) sfx.drawStep?.(ev.kind);
+        break;
+      case 'phaseChange':
         break;
       case 'discard':
         sfx.discard();
@@ -138,10 +156,10 @@ function boot() {
         }
         sceneCtrl.spawnHitBurst(ev.defender.isPlayer, 0xe63946, 16 + ev.q * 3, 1.6);
         const tagStr = ev.tags.length ? ` · ${ev.tags.join(' ')}` : '';
-        const netMod = ev.lMod + ev.dMod;
+        const stanceDelta = (ev.lMod || 0) + (ev.dMod || 0);
         ui.floatPop(
           `-${ev.damage}${tagStr}`,
-          netMod > 0 ? '#ff9b52' : (netMod < 0 ? '#7dd3fc' : '#ff6b57'),
+          stanceDelta > 0 ? '#ff9b52' : '#ff6b57',
           21 + Math.min(5, ev.q),
           ev.defender.isPlayer ? 47 : 31
         );
@@ -181,8 +199,8 @@ function boot() {
     emitEvent
   });
 
-  ui.setTelVisible(cfg.showTel);
-  ui.setSfxActive(cfg.sfxOn);
+  ui.syncControls(cfg);
+  ui.setStageSelectors(cfg.defaultArena, cfg.defaultPlayerModel, cfg.defaultOppModel);
 
   let prevMs = performance.now();
   function animate(nowMs) {

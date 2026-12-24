@@ -11,6 +11,9 @@ export const DEFAULT_CFG = Object.freeze({
   transitionSplit: 0.5, // Logical midpoint flip ratio
   orbitSpeedDeg: 20,    // k = 20°/s slow, 40°/s fast (|deltaX| = 2)
   playerOpacity: 0.42,
+  defaultArena: 'pantheon',
+  defaultPlayerModel: 'knight',
+  defaultOppModel: 'knight', // switch to 'samurai' once src/models/samurai.js is added
   aiMode: 'cycle13',
   showArcs: true,
   showText: true,
@@ -18,6 +21,7 @@ export const DEFAULT_CFG = Object.freeze({
   juiceOn: true,
   sfxOn: true
 });
+
 
 export function createConfig(overrides = {}) {
   return { ...DEFAULT_CFG, ...overrides };
