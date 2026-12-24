@@ -1,5 +1,4 @@
 // Thin Stage Manager (v0.6): renderer, camera, duelGroup orbit rig, ribbons, VFX, swap & dispose
-import { INNER_S, stanceMod } from './config.js';
 import { getArenaEntry } from './scenes/registry.js';
 import { getModelEntry } from './models/registry.js';
 
@@ -46,18 +45,6 @@ function getStancePoseParams(st, isPlayer) {
 function easeInOutQuad(t) {
   const c = Math.min(1, Math.max(0, t));
   return c < 0.5 ? 2 * c * c : 1 - Math.pow(-2 * c + 2, 2) / 2;
-}
-
-function makeTrapShape(seg, R, s) {
-  const r = R * s;
-  const sh = new THREE.Shape();
-  if (seg === '2') { sh.moveTo(-R, -R); sh.lineTo(R, -R); sh.lineTo(r, -r); sh.lineTo(-r, -r); }
-  else if (seg === '4') { sh.moveTo(-R, R); sh.lineTo(-r, r); sh.lineTo(r, r); sh.lineTo(R, R); }
-  else if (seg === '3') { sh.moveTo(-R, -R); sh.lineTo(-r, -r); sh.lineTo(-r, r); sh.lineTo(-R, R); }
-  else if (seg === '5') { sh.moveTo(R, -R); sh.lineTo(R, R); sh.lineTo(r, r); sh.lineTo(r, -r); }
-  else { sh.moveTo(-r, -r); sh.lineTo(r, -r); sh.lineTo(r, r); sh.lineTo(-r, r); }
-  sh.closePath();
-  return sh;
 }
 
 function createNumSprite(txt, strokeHex) {
@@ -165,53 +152,6 @@ export function createSceneController(canvas, initialCfg) {
     camera.position.set(BASE_CAM_POS.x, BASE_CAM_POS.y, BASE_CAM_POS.z);
     camera.updateProjectionMatrix();
     renderer.setSize(w, h);
-  }
-
-  // Carved 5-segment ground stance ring under opponent
-  const oppRingGroup = new THREE.Group();
-  oppRingGroup.position.set(OPP_BASE_X, 0.025, OPP_BASE_Z);
-  const oppRingSegs = {};
-  const oppRingGeos = [];
-  const oppRingMats = [];
-  ['1', '2', '3', '4', '5'].forEach(id => {
-    const geo = new THREE.ExtrudeGeometry(makeTrapShape(id, 1.18, INNER_S), { depth: 0.028, bevelEnabled: false });
-    const mat = new THREE.MeshStandardMaterial({
-      color: 0x2a2434,
-      emissive: 0x1a1420,
-      emissiveIntensity: 0.1,
-      transparent: true,
-      opacity: 0.35,
-      roughness: 0.35
-    });
-    const m = new THREE.Mesh(geo, mat);
-    m.rotation.x = -Math.PI / 2;
-    m.scale.set(0.96, 0.96, 1);
-    const edgeGeo = new THREE.EdgesGeometry(geo);
-    const edgeMat = new THREE.LineBasicMaterial({ color: 0xd4a656, transparent: true, opacity: 0.45 });
-    m.add(new THREE.LineSegments(edgeGeo, edgeMat));
-    oppRingGroup.add(m);
-    oppRingSegs[id] = m;
-    oppRingGeos.push(geo, edgeGeo);
-    oppRingMats.push(mat, edgeMat);
-  });
-  duelGroup.add(oppRingGroup);
-
-  function updateOppRing(opp, plySt) {
-    const mod = stanceMod(plySt, opp.stance);
-    const activeCol = mod > 0 ? 0x4cc9f0 : (mod < 0 ? 0x34d399 : 0xe63946);
-    const moveGoal = opp.moveTrans && !opp.moveTrans.flipped ? opp.moveTrans.to : null;
-    const flipPulse = opp.moveFlipCue > 0 ? opp.moveFlipCue / 0.22 : 0;
-
-    ['1', '2', '3', '4', '5'].forEach(id => {
-      const m = oppRingSegs[id];
-      const on = id === opp.stance;
-      const incoming = id === moveGoal;
-      m.position.y = on ? 0.036 + flipPulse * 0.018 : (incoming ? 0.016 : 0.0);
-      m.material.opacity = on ? (isDaylightArena ? 0.94 : 0.88) : (incoming ? 0.48 : 0.22);
-      m.material.color.setHex(on ? activeCol : (incoming ? 0xf5cc7a : 0x262030));
-      m.material.emissive.setHex(on ? activeCol : (incoming ? 0xd4a656 : 0x100c18));
-      m.material.emissiveIntensity = on ? (0.95 + flipPulse * 0.55) : (incoming ? 0.42 : 0.06);
-    });
   }
 
   // World-space blade ribbons, numbered waypoints, progress bead, and endpoint parry ring
@@ -743,7 +683,6 @@ export function createSceneController(canvas, initialCfg) {
     camera.lookAt(tmpLookWorld);
     camera.getWorldPosition(tmpCamWorld);
 
-    updateOppRing(state.opponent, state.player.stance);
     updateRig(oppRig, state.opponent, state.orbitOmegaDeg, dt, timeSec);
     updateRig(playerRig, state.player, state.orbitOmegaDeg, dt, timeSec);
 
@@ -863,8 +802,6 @@ export function createSceneController(canvas, initialCfg) {
       disposeRigModel(playerRig);
       oppArc.dispose();
       playerArc.dispose();
-      oppRingGeos.forEach(g => g.dispose());
-      oppRingMats.forEach(m => m.dispose());
       while (sparks.length) {
         const s = sparks.pop();
         s.m.material.dispose();
