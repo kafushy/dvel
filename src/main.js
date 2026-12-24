@@ -1,4 +1,4 @@
-// Entry point: connects config, audio, combat, ai, input, scene, and ui
+// Entry point (v0.5): connects config, audio, combat, ai, input, scene, and ui
 import { createConfig } from './config.js';
 import { SoundFX } from './audio.js';
 import { createMatchState, stepCombat } from './combat.js';
@@ -35,6 +35,8 @@ function boot() {
     onToggleArcs(on) { cfg.showArcs = on; },
     onToggleText(on) { cfg.showText = on; },
     onToggleJuice(on) { cfg.juiceOn = on; },
+    onMoveStepMs(ms) { cfg.moveStepMs = ms; },
+    onDrawStepMs(ms) { cfg.drawStepMs = ms; },
     onOrbitSpeed(deg) { cfg.orbitSpeedDeg = deg; },
     onDecaySec(sec) { cfg.decaySec = sec; },
     onStamRegen(rate) { cfg.stamRegen = rate; },
@@ -77,6 +79,12 @@ function boot() {
         break;
       case 'segTick':
         sfx.tick();
+        break;
+      case 'moveFlip':
+        if (ev.fighter.isPlayer) sfx.moveStep();
+        break;
+      case 'drawFlip':
+        if (ev.fighter.isPlayer) sfx.drawStep(ev.kind);
         break;
       case 'discard':
         sfx.discard();
@@ -130,9 +138,10 @@ function boot() {
         }
         sceneCtrl.spawnHitBurst(ev.defender.isPlayer, 0xe63946, 16 + ev.q * 3, 1.6);
         const tagStr = ev.tags.length ? ` · ${ev.tags.join(' ')}` : '';
+        const netMod = ev.lMod + ev.dMod;
         ui.floatPop(
           `-${ev.damage}${tagStr}`,
-          ev.sMod > 0 ? '#ff9b52' : '#ff6b57',
+          netMod > 0 ? '#ff9b52' : (netMod < 0 ? '#7dd3fc' : '#ff6b57'),
           21 + Math.min(5, ev.q),
           ev.defender.isPlayer ? 47 : 31
         );
