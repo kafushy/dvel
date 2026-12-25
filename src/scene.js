@@ -1,6 +1,14 @@
-// Thin Stage Manager (v0.6): renderer, camera, duelGroup orbit rig, ribbons, VFX, swap & dispose
+// @dvel file=src/scene.js rev=0.7.0 contract=scene-v0.7 requires=scenes/registry@0.6.0,models/registry@0.6.0
+// Thin Stage Manager (v0.7): renderer, camera, duelGroup orbit rig, enemy HP foot aura, ribbons, VFX, swap & dispose
+
 import { getArenaEntry } from './scenes/registry.js';
 import { getModelEntry } from './models/registry.js';
+
+export const MODULE_META = Object.freeze({
+  file: 'src/scene.js',
+  rev: '0.7.0',
+  contract: 'scene-v0.7'
+});
 
 export const DUEL_RADIUS = 1.85;
 export const CAMERA_ORBIT_RADIUS = 3.88;
@@ -21,7 +29,11 @@ export function getSegmentDuelPos(seg, isPlayer) {
   const yScale = isPlayer ? 0.56 : 1.0;
 
   if (!seg || seg === 'null') {
-    return new THREE.Vector3(anchorX + (isPlayer ? 0.42 : 0.52), 0.50, anchorZ - (isPlayer ? -0.10 : 0.42));
+    return new THREE.Vector3(
+      anchorX + (isPlayer ? 0.42 : 0.52),
+      0.50,
+      anchorZ - (isPlayer ? -0.10 : 0.42)
+    );
   }
   if (seg === '3') return new THREE.Vector3(anchorX - span, 1.38, anchorZ);
   if (seg === '5') return new THREE.Vector3(anchorX + span, 1.38, anchorZ);
@@ -70,6 +82,41 @@ function createNumSprite(txt, strokeHex) {
   );
   sp.scale.set(0.28, 0.28, 1);
   return sp;
+}
+
+// Smooth radial-gradient decal texture feathering cleanly to alpha 0 at outer edge
+function createAuraTexture(isDaylight) {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const g = c.getContext('2d');
+  const cx = 128;
+  const cy = 128;
+  const grad = g.createRadialGradient(cx, cy, 4, cx, cy, 124);
+
+  if (isDaylight) {
+    // Richer darker crimson-amber falloff for bright daylight arenas (normal alpha blending)
+    grad.addColorStop(0.0, 'rgba(185, 28, 28, 0.86)');
+    grad.addColorStop(0.32, 'rgba(153, 27, 27, 0.62)');
+    grad.addColorStop(0.62, 'rgba(180, 83, 9, 0.28)');
+    grad.addColorStop(0.84, 'rgba(120, 53, 15, 0.08)');
+    grad.addColorStop(1.0, 'rgba(120, 53, 15, 0.0)');
+  } else {
+    // Warm glowing crimson-amber falloff for dusk arenas
+    grad.addColorStop(0.0, 'rgba(255, 110, 74, 0.88)');
+    grad.addColorStop(0.34, 'rgba(230, 57, 70, 0.56)');
+    grad.addColorStop(0.66, 'rgba(245, 158, 11, 0.20)');
+    grad.addColorStop(0.88, 'rgba(230, 57, 70, 0.05)');
+    grad.addColorStop(1.0, 'rgba(230, 57, 70, 0.0)');
+  }
+
+  g.clearRect(0, 0, 256, 256);
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 256, 256);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
 }
 
 // Collect unique MeshStandardMaterials so hit flashes & trim glow work on any Contract-B model
@@ -154,7 +201,7 @@ export function createSceneController(canvas, initialCfg) {
     renderer.setSize(w, h);
   }
 
-  // World-space blade ribbons, numbered waypoints, progress bead, and endpoint parry ring
+  // World-space blade ribbons, numbered waypoints, and endpoint parry ring (no white progress bead)
   function createArcViz(isPlayer) {
     const grp = new THREE.Group();
     let tube = null;
@@ -163,24 +210,6 @@ export function createSceneController(canvas, initialCfg) {
     let lastKey = '';
     let daylight = false;
     const sprites = [];
-
-    const beadGeo = new THREE.SphereGeometry(isPlayer ? 0.055 : 0.095, 12, 10);
-    const beadMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-    const bead = new THREE.Mesh(beadGeo, beadMat);
-    bead.visible = false;
-    grp.add(bead);
-
-    const beadOutlineGeo = new THREE.RingGeometry(isPlayer ? 0.055 : 0.092, isPlayer ? 0.078 : 0.125, 16);
-    const beadOutlineMat = new THREE.MeshBasicMaterial({
-      color: 0x0f0c18,
-      transparent: true,
-      opacity: 0.72,
-      side: THREE.DoubleSide,
-      depthTest: false
-    });
-    const beadOutline = new THREE.Mesh(beadOutlineGeo, beadOutlineMat);
-    beadOutline.visible = false;
-    grp.add(beadOutline);
 
     const endRingGeo = new THREE.RingGeometry(0.16, 0.23, 28);
     const endRingMat = new THREE.MeshBasicMaterial({
@@ -228,8 +257,6 @@ export function createSceneController(canvas, initialCfg) {
         s.material.dispose();
         grp.remove(s);
       }
-      bead.visible = false;
-      beadOutline.visible = false;
       endRing.visible = false;
       endBack.visible = false;
       lastKey = '';
@@ -242,7 +269,7 @@ export function createSceneController(canvas, initialCfg) {
           clearDynamic();
         }
       },
-      update(showArcs, seq, stage, progress, isStrikePhase, timeSec) {
+      update(showArcs, seq, stage, isStrikePhase, timeSec) {
         if (!showArcs || !seq || seq.length === 0 || (stage !== 'DRAWING' && stage !== 'LOCKED')) {
           if (lastKey !== '') clearDynamic();
           return;
@@ -285,7 +312,7 @@ export function createSceneController(canvas, initialCfg) {
             grp.add(tube);
           }
           if (!isPlayer) {
-            const lastSpriteStroke = daylight ? '#f5cc7a' : '#f5cc7a';
+            const lastSpriteStroke = '#f5cc7a';
             pts.forEach((p, idx) => {
               const sp = createNumSprite(String(idx + 1), idx === pts.length - 1 ? lastSpriteStroke : colHex);
               sp.position.copy(p);
@@ -313,30 +340,9 @@ export function createSceneController(canvas, initialCfg) {
             endBack.scale.set(pulse, pulse, 1);
           }
         }
-
-        if (isStrikePhase) {
-          bead.visible = true;
-          if (activeCurve) {
-            bead.position.copy(activeCurve.getPoint(THREE.MathUtils.clamp(progress, 0, 1)));
-          } else {
-            bead.position.copy(lastPt);
-          }
-          beadOutline.visible = daylight;
-          if (daylight) {
-            beadOutline.position.copy(bead.position);
-            beadOutline.lookAt(tmpCamWorld);
-          }
-        } else {
-          bead.visible = false;
-          beadOutline.visible = false;
-        }
       },
       dispose() {
         clearDynamic();
-        beadGeo.dispose();
-        beadMat.dispose();
-        beadOutlineGeo.dispose();
-        beadOutlineMat.dispose();
         endRingGeo.dispose();
         endRingMat.dispose();
         endBackGeo.dispose();
@@ -345,10 +351,68 @@ export function createSceneController(canvas, initialCfg) {
     };
   }
 
+  // Diegetic Enemy HP foot aura (soft radial ground decal under oppRig.curPos; NO enemy stamina)
+  function createEnemyHpAura() {
+    const duskTex = createAuraTexture(false);
+    const dayTex = createAuraTexture(true);
+
+    const geo = new THREE.PlaneGeometry(1.78, 1.78);
+    const mat = new THREE.MeshBasicMaterial({
+      map: duskTex,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(OPP_BASE_X, 0.018, OPP_BASE_Z);
+    mesh.renderOrder = 2;
+    duelGroup.add(mesh);
+
+    let daylight = false;
+
+    return {
+      setDaylight(next) {
+        daylight = Boolean(next);
+        mat.map = daylight ? dayTex : duskTex;
+        mat.blending = daylight ? THREE.NormalBlending : THREE.AdditiveBlending;
+        mat.needsUpdate = true;
+      },
+      update(oppPos, hp, maxHp, hitFlash, timeSec) {
+        const ratio = THREE.MathUtils.clamp(hp / Math.max(1, maxHp), 0, 1);
+        if (ratio <= 0.001) {
+          mesh.visible = false;
+          return;
+        }
+        mesh.visible = true;
+        mesh.position.set(oppPos.x, 0.018, oppPos.z);
+
+        const hitBoost = hitFlash > 0 ? Math.min(1, hitFlash / 0.16) : 0;
+        const breathe = 1.0 + Math.sin(timeSec * 2.8) * 0.035;
+        const radiusScale = (0.52 + 0.48 * ratio) * breathe + hitBoost * 0.14;
+        mesh.scale.set(radiusScale, radiusScale, 1);
+
+        const baseOpacity = daylight
+          ? (0.18 + 0.72 * Math.pow(ratio, 0.85))
+          : (0.14 + 0.78 * Math.pow(ratio, 0.85));
+        mat.opacity = Math.min(1.0, baseOpacity + hitBoost * 0.28);
+      },
+      dispose() {
+        duelGroup.remove(mesh);
+        geo.dispose();
+        mat.dispose();
+        duskTex.dispose();
+        dayTex.dispose();
+      }
+    };
+  }
+
   const oppArc = createArcViz(false);
   const playerArc = createArcViz(true);
+  const oppAura = createEnemyHpAura();
 
-  // Arena mount & dispose
+  // Arena mount & dispose (supports arena.lights as either Array or THREE.Group)
   function disposeActiveArena() {
     if (!activeArena) return;
     if (activeArena.group) scene.remove(activeArena.group);
@@ -397,6 +461,7 @@ export function createSceneController(canvas, initialCfg) {
     isDaylightArena = Boolean(env.isDaylight);
     oppArc.setDaylight(isDaylightArena);
     playerArc.setDaylight(isDaylightArena);
+    oppAura.setDaylight(isDaylightArena);
 
     activeArena = next;
     activeArenaId = entry.id;
@@ -455,6 +520,11 @@ export function createSceneController(canvas, initialCfg) {
 
     if (model.anchors?.weaponPivot) {
       duelGroup.add(model.anchors.weaponPivot);
+    }
+
+    // Hide visual weaponTip sphere while keeping it mounted for X-Check getWorldPosition() telemetry
+    if (model.anchors?.weaponTip) {
+      model.anchors.weaponTip.visible = false;
     }
 
     slot.model = model;
@@ -522,7 +592,10 @@ export function createSceneController(canvas, initialCfg) {
     }
 
     const isStepping = f.moveTrans !== null;
-    const isPivoting = isStepping || (Math.abs(orbitOmegaDeg) > 0.5 && (f.stance === '1' || f.stance === '2' || f.stance === '4' || f.stage === 'LOCKED'));
+    const isPivoting = isStepping || (
+      Math.abs(orbitOmegaDeg) > 0.5 &&
+      (f.stance === '1' || f.stance === '2' || f.stance === '4' || f.stage === 'LOCKED')
+    );
     const pivotAmp = isStepping ? 0.9 : (isPivoting ? Math.min(1, Math.abs(orbitOmegaDeg) / 20) : 0);
     const stepSin = Math.sin(orbitStepPhase + (rig.isPlayer ? 0 : Math.PI));
     const bob = isPivoting ? Math.abs(stepSin) * 0.028 * pivotAmp : 0;
@@ -594,7 +667,12 @@ export function createSceneController(canvas, initialCfg) {
       if (seq.length === 1) {
         tmpTargetPos.copy(getSegmentDuelPos(seq[0], rig.isPlayer));
       } else {
-        const curve = new THREE.CatmullRomCurve3(seq.map(s => getSegmentDuelPos(s, rig.isPlayer)), false, 'centripetal', 0.22);
+        const curve = new THREE.CatmullRomCurve3(
+          seq.map(s => getSegmentDuelPos(s, rig.isPlayer)),
+          false,
+          'centripetal',
+          0.22
+        );
         tmpTargetPos.copy(curve.getPoint(prog));
       }
       targetBladeEmissive = 0.88;
@@ -624,10 +702,6 @@ export function createSceneController(canvas, initialCfg) {
     }
     if (anchors.bladeEdge?.material) {
       anchors.bladeEdge.material.opacity = targetEdgeOpacity;
-    }
-    if (anchors.weaponTip) {
-      const tipScale = 1.0 + drawCue * 0.65;
-      anchors.weaponTip.scale.set(tipScale, tipScale, tipScale);
     }
 
     if (!rig.isPlayer) lastOppTargetX = tmpTargetPos.x;
@@ -686,17 +760,17 @@ export function createSceneController(canvas, initialCfg) {
     updateRig(oppRig, state.opponent, state.orbitOmegaDeg, dt, timeSec);
     updateRig(playerRig, state.player, state.orbitOmegaDeg, dt, timeSec);
 
+    oppAura.update(oppRig.curPos, state.opponent.hp, cfg.maxHp, state.opponent.hitFlash, timeSec);
+
     const oAtk = state.opponent.activeAttack;
     const oSeq = state.opponent.stage === 'LOCKED' && oAtk ? oAtk.seq : state.opponent.buffer;
     const oStrike = state.opponent.stage === 'LOCKED' && oAtk?.phase === 'strike';
-    const oProg = oStrike ? 1 - state.opponent.lockTimer / Math.max(0.01, oAtk.stats.speed) : 0;
-    oppArc.update(cfg.showArcs, oSeq, state.opponent.stage, oProg, oStrike, timeSec);
+    oppArc.update(cfg.showArcs, oSeq, state.opponent.stage, oStrike, timeSec);
 
     const pAtk = state.player.activeAttack;
     const pSeq = state.player.stage === 'LOCKED' && pAtk ? pAtk.seq : state.player.buffer;
     const pStrike = state.player.stage === 'LOCKED' && pAtk?.phase === 'strike';
-    const pProg = pStrike ? 1 - state.player.lockTimer / Math.max(0.01, pAtk.stats.speed) : 0;
-    playerArc.update(cfg.showArcs, pSeq, state.player.stage, pProg, pStrike, timeSec);
+    playerArc.update(cfg.showArcs, pSeq, state.player.stage, pStrike, timeSec);
 
     for (let i = sparks.length - 1; i >= 0; i--) {
       const s = sparks[i];
@@ -802,6 +876,7 @@ export function createSceneController(canvas, initialCfg) {
       disposeRigModel(playerRig);
       oppArc.dispose();
       playerArc.dispose();
+      oppAura.dispose();
       while (sparks.length) {
         const s = sparks.pop();
         s.m.material.dispose();
