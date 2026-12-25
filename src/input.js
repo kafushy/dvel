@@ -1,8 +1,10 @@
-// Multi-touch pad handler (v0.5):
+// @dvel file=src/input.js rev=0.7.0 contract=input-v0.7 requires=config-v0.7,combat-v0.5
+// Multi-touch pad handler:
 // - Left pad: simultaneous 400ms stance steps (overwrite if non-opposite, queue if opposite)
 // - Right pad: 16-step interpolation, rolling 5-segment FIFO buffer, 200ms FIFO raise/draw/lower steps
 // - Decay timer (1.0s): ONLY ticks when no input activity and no draw animation is playing
 // - Immediate release lock: lifting immediately locks inputs & commits remainingMove -> remainingDraw -> speed
+
 import { INNER_S, INTERP_STEPS, isAdjacent } from './config.js';
 import {
   cancelToLower,
@@ -14,6 +16,12 @@ import {
   requestMove
 } from './combat.js';
 
+export const MODULE_META = Object.freeze({
+  file: 'src/input.js',
+  rev: '0.7.0',
+  contract: 'input-v0.7'
+});
+
 export function hitTestNorm(nx, ny) {
   const ax = Math.abs(nx);
   const ay = Math.abs(ny);
@@ -24,13 +32,7 @@ export function hitTestNorm(nx, ny) {
   return '5';
 }
 
-export function createInputController({
-  padLeftEl,
-  padRightEl,
-  getState,
-  getCfg,
-  emitEvent
-}) {
+export function createInputController({ padLeftEl, padRightEl, getState, getCfg, emitEvent }) {
   let leftPid = null;
   let rightPid = null;
   let lastLeftSeg = '1';
@@ -63,14 +65,14 @@ export function createInputController({
     // Rolling 5-segment FIFO discard on overflow
     if (p.buffer.length > cfg.maxQ) {
       const removed = p.buffer.shift();
-      lastDiscarded = { seg: removed, atMs };
+      lastDiscarded = { seg: removed, atMs: nowMs };
       emitEvent?.({ type: 'discard', seg: removed });
     }
 
     // Route through 200ms FIFO draw stepper (queues raise behind active lower if re-grabbing mid-lower)
     enqueueDraw(p, seg, cfg);
 
-    // Reset decay timer on every new input
+    // Reset decay timer on every accepted quadrant change (including FIFO overflow)
     p.decayTimer = cfg.decaySec;
 
     if (p.stage === 'IDLE') {
@@ -330,10 +332,12 @@ export function createInputController({
       padLeftEl.removeEventListener('pointermove', onLeftMove);
       padLeftEl.removeEventListener('pointerup', onLeftUp);
       padLeftEl.removeEventListener('pointercancel', onLeftUp);
+
       padRightEl.removeEventListener('pointerdown', onRightDown);
       padRightEl.removeEventListener('pointermove', onRightMove);
       padRightEl.removeEventListener('pointerup', onRightUp);
       padRightEl.removeEventListener('pointercancel', onRightCancel);
+
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       document.removeEventListener('contextmenu', onContextMenu);
