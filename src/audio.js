@@ -1,4 +1,11 @@
+// @dvel file=src/audio.js rev=0.7.0 contract=audio-v0.7 requires=none
 // Synthesized Web Audio sound effects (zero external assets)
+
+export const MODULE_META = Object.freeze({
+  file: 'src/audio.js',
+  rev: '0.7.0',
+  contract: 'audio-v0.7'
+});
 
 export class SoundFX {
   constructor(isEnabled) {
