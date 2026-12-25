@@ -1,86 +1,34 @@
+<!-- @dvel file=index.html rev=0.7.0 contract=ui-v0.7 -->
 <!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>DVEL</title>
-  <link rel="stylesheet" href="./styles.css">
+  <title>DVEL v0.7</title>
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-
   <canvas id="sceneCanvas"></canvas>
 
-  <!-- WebGL / CDN fallback -->
+  <!-- WebGL / CDN fallback notice -->
   <div id="fallbackNotice" class="hidden">
-    <h2>3D UNAVAILABLE</h2>
-    <p id="fallbackMsg">Three.js r128 failed to load from the CDN or WebGL could not be initialized.</p>
+    <h2>DVEL</h2>
+    <p id="fallbackMsg">WebGL could not be initialized on this browser or device.</p>
   </div>
 
-  <!-- Top HUD -->
-  <div id="hud">
-    <div class="hud-row">
-      <!-- Player -->
-      <div class="fighter-card player">
-        <div class="fc-head">
-          <span>YOU</span>
-          <span class="fc-hp" id="pHpTxt">20/20</span>
-        </div>
-        <div class="bar-track">
-          <div class="bar-trail left" id="pHpTrail" style="width:100%"></div>
-          <div class="bar-fill hp-p" id="pHpBar" style="width:100%"></div>
-        </div>
-        <div class="stam-row">
-          <div class="stam-track"><div class="stam-fill" id="pStamBar" style="width:100%"></div></div>
-          <span class="stam-num" id="pStamTxt">20.0</span>
-        </div>
-        <div class="fc-meta">
-          <span class="guard-chip undef" id="pGuardChip">LOWERED</span>
-          <span class="stance-tag" id="pStanceTag">ST 1</span>
-        </div>
-      </div>
+  <!-- Invisible top-of-screen tap zone to open Options -->
+  <button id="optionsTapZone" type="button" aria-label="Open Options"></button>
 
-      <!-- Center Controls -->
-      <div class="center-cluster">
-        <div class="brand-title">DVEL</div>
-        <div class="hud-btns">
-          <button class="mini-btn" id="btnDbg" type="button">DBG</button>
-          <button class="mini-btn" id="btnTel" type="button">TEL</button>
-          <button class="mini-btn" id="btnRst" type="button">RST</button>
-          <button class="mini-btn active" id="btnSfx" type="button">SFX</button>
-        </div>
-      </div>
-
-      <!-- Opponent -->
-      <div class="fighter-card opp">
-        <div class="fc-head">
-          <span class="fc-hp" id="oHpTxt">20/20</span>
-          <span>RIVAL</span>
-        </div>
-        <div class="bar-track">
-          <div class="bar-trail right" id="oHpTrail" style="width:100%"></div>
-          <div class="bar-fill hp-o" id="oHpBar" style="width:100%"></div>
-        </div>
-        <div class="stam-row">
-          <span class="stam-num left-align" id="oStamTxt">20.0</span>
-          <div class="stam-track"><div class="stam-fill right-align" id="oStamBar" style="width:100%"></div></div>
-        </div>
-        <div class="fc-meta">
-          <span class="stance-tag" id="oStanceTag">ST 1</span>
-          <span class="guard-chip undef" id="oGuardChip">LOWERED</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- Opponent Telegraph Pill -->
+  <!-- Optional overlays (hidden by default in Zero-HUD mode; toggled inside Options) -->
+  <div id="topOverlays">
     <div id="oppPillWrap">
-      <div id="oppPill">
+      <div id="oppPill" class="hidden">
         <span class="stage-dot" id="oStageDot"></span>
         <span class="pill-text" id="oPillText">1 · - · IDLE</span>
         <div class="pill-bar"><div class="pill-bar-fill" id="oPillBar"></div></div>
       </div>
     </div>
 
-    <!-- Compact Live Telemetry Strip (TEL) -->
     <div id="telStrip" class="hidden">
       <span id="telMove">M:IDLE</span>
       <span id="telDraw">D:IDLE</span>
@@ -94,65 +42,29 @@
     </div>
   </div>
 
-  <!-- Floating Callouts -->
+  <!-- Floating callouts (suppressed by default; toggled via Floating Popups in Options) -->
   <div id="floatingLayer"></div>
 
-  <!-- Strictly Fixed Left Pad (Stance) -->
-  <div class="pad-anchor left" id="padSlotLeft">
-    <div class="pad-overlay-top">
-      <div class="queue-preview left" id="leftQueuePreview">&nbsp;</div>
-      <div class="trans-bar-wrap">
-        <div class="trans-track">
-          <div class="trans-mid-tick"></div>
-          <div class="trans-fill move" id="leftTransFill"></div>
-        </div>
-        <span class="trans-lbl" id="leftTransLbl"></span>
-      </div>
-      <div class="pad-header">
-        <span class="pad-label" id="leftStanceLbl">STANCE 1</span>
-        <span class="pad-badge" id="leftLockBadge">
-          <svg width="8" height="9" viewBox="0 0 10 12" fill="currentColor" aria-hidden="true">
-            <path d="M8 5V3.5C8 1.57 6.65 0 5 0S2 1.57 2 3.5V5H1v7h8V5H8zM3.2 3.5C3.2 2.28 4 1.3 5 1.3s1.8.98 1.8 2.2V5H3.2V3.5z"/>
-          </svg>
-          <span id="leftLockTxt">LOCKED</span>
-        </span>
-      </div>
-    </div>
+  <!-- Simplified Half-Opacity Dual 5-Segment Pads + Diegetic Perimeter Meters -->
+  <div class="pad-anchor left">
     <div class="pad-shell" id="padLeft">
-      <svg class="pad-svg" id="svgLeft" viewBox="-100 -100 200 200"></svg>
+      <svg class="pad-svg" id="svgLeft" viewBox="-100 -100 200 200" aria-hidden="true"></svg>
     </div>
   </div>
 
-  <!-- Strictly Fixed Right Pad (Sword Path) -->
-  <div class="pad-anchor right" id="padSlotRight">
-    <div class="pad-overlay-top">
-      <div class="atk-preview" id="atkPreview">&nbsp;</div>
-      <div class="buf-row">
-        <span class="queue-preview right" id="rightQueuePreview"></span>
-        <div class="buf-readout" id="rightBufReadout"></div>
-        <span class="discard-chip" id="discardChip"></span>
-      </div>
-      <div class="trans-bar-wrap right">
-        <span class="trans-lbl" id="rightTransLbl"></span>
-        <div class="trans-track">
-          <div class="trans-mid-tick"></div>
-          <div class="trans-fill draw" id="rightTransFill"></div>
-        </div>
-      </div>
-      <div class="pad-header">
-        <span class="pad-label">SWORD</span>
-        <span class="pad-badge" id="rightStatusBadge"></span>
-      </div>
-    </div>
+  <div class="pad-anchor right">
     <div class="pad-shell" id="padRight">
-      <svg class="pad-svg" id="svgRight" viewBox="-100 -100 200 200"></svg>
+      <svg class="pad-svg" id="svgRight" viewBox="-100 -100 200 200" aria-hidden="true"></svg>
     </div>
   </div>
 
-  <!-- Debug Drawer -->
+  <!-- Options Drawer Backdrop -->
+  <div id="drawerBackdrop" class="hidden"></div>
+
+  <!-- Options / Debug Drawer -->
   <div id="debugDrawer" class="hidden">
     <div class="dbg-title">
-      <span>DVEL · v0.6 DEBUG</span>
+      <span>DVEL v0.7 · OPTIONS</span>
       <button class="mini-btn" id="btnCloseDbg" type="button">CLOSE</button>
     </div>
 
@@ -182,7 +94,8 @@
 
     <div class="dbg-toggles">
       <label class="dbg-chk"><input type="checkbox" id="chkArcs" checked> 3D Arcs</label>
-      <label class="dbg-chk"><input type="checkbox" id="chkText" checked> Enemy Text</label>
+      <label class="dbg-chk"><input type="checkbox" id="chkText"> Enemy Text</label>
+      <label class="dbg-chk"><input type="checkbox" id="chkPopups"> Floating Popups</label>
       <label class="dbg-chk"><input type="checkbox" id="chkTel"> TEL Strip</label>
       <label class="dbg-chk"><input type="checkbox" id="chkJuice" checked> Juice/Hitstop</label>
       <label class="dbg-chk"><input type="checkbox" id="chkSfx" checked> Sound</label>
@@ -199,6 +112,10 @@
     <div class="dbg-slider-row">
       <label for="rngOrbit">Orbit Speed k: <b id="lblOrbit">20</b>°/s</label>
       <input type="range" id="rngOrbit" min="0" max="60" step="1" value="20">
+    </div>
+    <div class="dbg-slider-row">
+      <label for="rngTorqueRamp">Torque Ramp: <b id="lblTorqueRamp">400</b>ms</label>
+      <input type="range" id="rngTorqueRamp" min="40" max="1000" step="20" value="400">
     </div>
     <div class="dbg-slider-row">
       <label for="rngDecay">Decay Timer: <b id="lblDecay">1.0</b>s</label>
@@ -252,6 +169,11 @@
       <button id="btnStam25" type="button">P Stam 2.5</button>
       <button id="btnStamFull" type="button">Refill Stam</button>
     </div>
+
+    <div class="xcheck-bar compact" id="moduleCheckBar">
+      <span id="moduleCheckTxt">Modules: verifying…</span>
+      <span class="ok-badge" id="moduleCheckBadge">OK</span>
+    </div>
   </div>
 
   <!-- Match End Overlay -->
@@ -261,15 +183,15 @@
       <div class="match-sub">DUEL COMPLETE</div>
       <div class="match-stats">
         <div>PERFECT PARRIES<b id="statPerf">0</b></div>
-        <div>PARRIES (-1)<b id="statParry">0</b></div>
-        <div>EVADES (-1)<b id="statEvade">0</b></div>
-        <div>TRACKS (+1)<b id="statTrack">0</b></div>
+        <div>PARRIES<b id="statParry">0</b></div>
+        <div>EVADES<b id="statEvade">0</b></div>
+        <div>TRACKS<b id="statTrack">0</b></div>
       </div>
       <button class="cta-btn" id="btnRematch" type="button">REMATCH</button>
     </div>
   </div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-  <script type="module" src="./src/main.js"></script>
+  <script type="module" src="src/main.js"></script>
 </body>
 </html>
