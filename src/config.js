@@ -1,4 +1,23 @@
-// Tuning constants, wheel-graph adjacency, v0.5 transition timing, and decomposed stance math (pure JS)
+// @dvel file=src/config.js rev=0.7.0 contract=config-v0.7 requires=none
+// Tuning constants, wheel-graph adjacency, transition timing, decomposed stance math, and engine module manifest
+
+export const MODULE_META = Object.freeze({
+  file: 'src/config.js',
+  rev: '0.7.0',
+  contract: 'config-v0.7'
+});
+
+// Runtime verification manifest covering ONLY the 8 engine JS modules
+export const EXPECTED_MODULES = Object.freeze({
+  config: Object.freeze({ file: 'src/config.js', rev: '0.7.0', contract: 'config-v0.7' }),
+  audio:  Object.freeze({ file: 'src/audio.js',  rev: '0.7.0', contract: 'audio-v0.7' }),
+  combat: Object.freeze({ file: 'src/combat.js', rev: '0.7.0', contract: 'combat-v0.5' }),
+  ai:     Object.freeze({ file: 'src/ai.js',     rev: '0.7.0', contract: 'ai-v0.7' }),
+  input:  Object.freeze({ file: 'src/input.js',  rev: '0.7.0', contract: 'input-v0.7' }),
+  scene:  Object.freeze({ file: 'src/scene.js',  rev: '0.7.0', contract: 'scene-v0.7' }),
+  ui:     Object.freeze({ file: 'src/ui.js',     rev: '0.7.0', contract: 'ui-v0.7' }),
+  main:   Object.freeze({ file: 'src/main.js',   rev: '0.7.0', contract: 'main-v0.7' })
+});
 
 export const DEFAULT_CFG = Object.freeze({
   maxHp: 20,
@@ -6,22 +25,23 @@ export const DEFAULT_CFG = Object.freeze({
   maxQ: 5,
   stamRegen: 1.0,
   decaySec: 1.0,
-  moveStepMs: 400,      // Universal stance step: 200ms current + 200ms goal
-  drawStepMs: 200,      // Universal sword raise/draw/lower step: 100ms current + 100ms goal
-  transitionSplit: 0.5, // Logical midpoint flip ratio
-  orbitSpeedDeg: 20,    // k = 20°/s slow, 40°/s fast (|deltaX| = 2)
+  moveStepMs: 400,       // Universal stance step: 200ms current + 200ms goal
+  drawStepMs: 200,       // Universal sword raise/draw/lower step: 100ms current + 100ms goal
+  transitionSplit: 0.5,  // Logical midpoint flip ratio
+  orbitSpeedDeg: 20,     // k = 20°/s slow, 40°/s fast (|deltaX| = 2)
+  torqueRampMs: 400,     // Smooth orbit torque slew: 1.0 torque change in 400ms (2.5 units/s)
   playerOpacity: 0.42,
   defaultArena: 'pantheon',
   defaultPlayerModel: 'knight',
-  defaultOppModel: 'knight', // switch to 'samurai' once src/models/samurai.js is added
+  defaultOppModel: 'knight',
   aiMode: 'cycle13',
   showArcs: true,
-  showText: true,
+  showText: false,
+  showPopups: false,
   showTel: false,
   juiceOn: true,
   sfxOn: true
 });
-
 
 export function createConfig(overrides = {}) {
   return { ...DEFAULT_CFG, ...overrides };
@@ -109,7 +129,7 @@ export function splitAffordableTail(buffer, stamina) {
   };
 }
 
-// v0.5 Decomposed 5x5 Stance Modifiers:
+// Decomposed 5x5 Stance Modifiers:
 // 1. Lateral Tracking/Evasion: ONLY 3 and 5 (1 vs 1 = 0)
 export function lateralMod(attSt, defSt) {
   if ((attSt === '3' && defSt === '3') || (attSt === '5' && defSt === '5')) return 1;
@@ -139,7 +159,7 @@ export function stanceMod(attSt, defSt) {
   return lateralMod(attSt, defSt) + depthMod(attSt, defSt);
 }
 
-// Naming-only motif taxonomy (no gameplay modifiers in v0.5)
+// Naming-only motif taxonomy (no gameplay modifiers)
 export function tagMotifs(stance, seq) {
   const tags = [];
   const q = seq ? seq.length : 0;
@@ -176,6 +196,7 @@ export function tagMotifs(stance, seq) {
   if (has4) tags.push('down');
   if (has3 || has5) tags.push('side');
   if (has3 && has5) tags.push('cross');
+
   if (stance === '2') tags.push('front');
   if (stance === '4') tags.push('back');
   if (seq.includes(stance)) tags.push('plus');
