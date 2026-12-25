@@ -1,12 +1,14 @@
+// @dvel file=src/ai.js rev=0.7.0 contract=ai-v0.7 requires=config-v0.7,combat-v0.5
 // Sparring AI using the exact same 400ms movement & 200ms raise/draw/lower steppers as the player
+
 import { AI_POOLS, STANCE_ORDER, calcStats, cost } from './config.js';
-import {
-  cancelToLower,
-  commitBuffer,
-  enqueueDraw,
-  isDrawAnimating,
-  requestMove
-} from './combat.js';
+import { cancelToLower, commitBuffer, enqueueDraw, isDrawAnimating, requestMove } from './combat.js';
+
+export const MODULE_META = Object.freeze({
+  file: 'src/ai.js',
+  rev: '0.7.0',
+  contract: 'ai-v0.7'
+});
 
 export function createAI() {
   return {
@@ -30,13 +32,30 @@ export function updateAI(ai, state, cfg, dt, emitEvent) {
   if (state.matchOver || cfg.aiMode === 'paused') return;
 
   const opp = state.opponent;
-  if (opp.stage === 'LOCKED' || opp.stage === 'RECOVERING') return;
+  if (opp.stage === 'LOCKED' || opp.stage === 'RECOVERING') {
+    // Guard against interrupted drawWait so a stale plan is never committed after recovery
+    if (ai.phase === 'drawWait') {
+      ai.phase = 'hold';
+      ai.plan = [];
+      ai.timer = Math.max(ai.timer, 0.35);
+    }
+    return;
+  }
 
   if (ai.phase === 'drawWait') {
+    // If stage left DRAWING (e.g. interrupted before next tick), abandon stale plan cleanly
+    if (opp.stage !== 'DRAWING') {
+      ai.phase = 'hold';
+      ai.plan = [];
+      ai.timer = 0.35;
+      return;
+    }
+
     // Wait until every queued 200ms raise/draw step finishes (AI uses identical draw timing)
     if (!isDrawAnimating(opp)) {
       commitBuffer(state, opp, ai.plan, cfg, emitEvent);
       ai.phase = 'hold';
+      ai.plan = [];
 
       if (cfg.aiMode === 'parryDrill54123' || cfg.aiMode === 'horizCheck') {
         requestMove(opp, '1', cfg);
