@@ -1,9 +1,11 @@
-// Pure headless combat rules engine (v0.5):
+// @dvel file=src/combat.js rev=0.7.0 contract=combat-v0.5 requires=config-v0.7
+// Pure headless combat rules engine:
 // - Universal 50/50 transition steppers (400ms move, 200ms raise/draw/lower)
 // - Asymmetric buffering: movement overwrite-if-non-opposite / queue-if-opposite; FIFO draw queue
 // - Sequential release commit: remainingMove (clear moveQueue) -> remainingDraw -> speed
-// - Smooth 400ms orbit torque ramp; LOCKED drops torque to 0 after moveFinish
+// - Continuous smoothed orbit torque slew (torqueRampMs) into & out of LOCKED
 // - Decomposed lateral (3/5 only, 1 vs 1 = 0) + depth (2: +1/+1, 4: -1/-1) modifiers
+
 import {
   MUTUAL_WINDOW_SEC,
   STANCE_LAT_X,
@@ -15,6 +17,12 @@ import {
   splitAffordableTail
 } from './config.js';
 
+export const MODULE_META = Object.freeze({
+  file: 'src/combat.js',
+  rev: '0.7.0',
+  contract: 'combat-v0.5'
+});
+
 const DEG2RAD = Math.PI / 180;
 
 export function createFighter(isPlayer, cfg) {
@@ -24,6 +32,7 @@ export function createFighter(isPlayer, cfg) {
     stam: cfg.maxStam,
     stance: '1',         // Logical stance (flips at 50% midpoint of moveTrans)
     leftHeldSeg: '1',    // Desired stance from left pad / AI when unlocked
+    torqueX: 0,          // Continuous smoothed lateral orbit torque (-1..+1)
     moveTrans: null,     // { from, to, elapsedMs, durMs, flipped }
     moveQueue: [],       // Pending destination stance strings
     swordGuard: null,    // Logical guard (flips at 50% midpoint of drawTrans; null = lowered)
@@ -81,8 +90,7 @@ export function isDrawAnimating(f) {
   return f.drawTrans !== null || f.drawQueue.length > 0;
 }
 
-// Smooth 400ms torque lerp; drops to 0 once attack leaves moveFinish phase
-export function getFighterTorqueX(f) {
+function getFighterTargetTorqueX(f) {
   if (f.stage === 'LOCKED' && f.activeAttack && f.activeAttack.phase !== 'moveFinish') {
     return 0;
   }
@@ -93,6 +101,23 @@ export function getFighterTorqueX(f) {
     return xFrom + (xTo - xFrom) * t;
   }
   return STANCE_LAT_X[f.stance] ?? 0;
+}
+
+function stepFighterTorque(f, cfg, dt) {
+  const targetX = getFighterTargetTorqueX(f);
+  const rampSec = Math.max(0.02, (cfg.torqueRampMs ?? 400) / 1000);
+  const maxStep = dt / rampSec;
+  const diff = targetX - f.torqueX;
+  if (Math.abs(diff) <= maxStep) {
+    f.torqueX = targetX;
+  } else {
+    f.torqueX += Math.sign(diff) * maxStep;
+  }
+}
+
+// Continuous smoothed per-fighter lateral orbit torque
+export function getFighterTorqueX(f) {
+  return typeof f.torqueX === 'number' ? f.torqueX : (STANCE_LAT_X[f.stance] ?? 0);
 }
 
 export function updateOrbit(state, cfg, dt) {
@@ -190,10 +215,7 @@ export function enqueueDraw(f, dest, cfg, options = {}) {
     if (dropIdx >= 0) f.drawQueue.splice(dropIdx, 1);
   }
 
-  f.drawQueue.push({
-    to: dest,
-    kind: classifyDrawKind(tailDest, dest)
-  });
+  f.drawQueue.push({ to: dest, kind: classifyDrawKind(tailDest, dest) });
   return true;
 }
 
@@ -294,9 +316,10 @@ export function commitBuffer(state, f, bufferArr, cfg, emitEvent, options = {}) 
     f.drawQueue.pop();
   }
   const finalSeg = tail[tail.length - 1];
-  const lastTarget = f.drawQueue.length > 0
-    ? f.drawQueue[f.drawQueue.length - 1].to
-    : (f.drawTrans ? f.drawTrans.to : f.swordGuard);
+  const lastTarget =
+    f.drawQueue.length > 0
+      ? f.drawQueue[f.drawQueue.length - 1].to
+      : (f.drawTrans ? f.drawTrans.to : f.swordGuard);
   if (lastTarget !== finalSeg) {
     enqueueDraw(f, finalSeg, cfg, { maxQueued: cfg.maxQ + 4 });
   }
@@ -335,10 +358,7 @@ export function commitBuffer(state, f, bufferArr, cfg, emitEvent, options = {}) 
 // Store raw buffer during RECOVERING; immediately freezes movement & evaluates tail when recovery ends
 export function queueBuffer(f, bufferArr, emitEvent) {
   if (!bufferArr || bufferArr.length === 0) return false;
-  f.queuedAttack = {
-    seq: bufferArr.slice(),
-    seqStr: bufferArr.join('')
-  };
+  f.queuedAttack = { seq: bufferArr.slice(), seqStr: bufferArr.join('') };
   f.buffer = [];
   f.decayTimer = 0;
   f.heldSeg = null;
@@ -348,10 +368,11 @@ export function queueBuffer(f, bufferArr, emitEvent) {
 }
 
 function enterRecovery(f, duration, cfg) {
+  const finalDur = Math.max(duration, f.pendingSharedRec || 0);
   f.activeAttack = null;
   f.stage = 'RECOVERING';
-  f.recoverTimer = duration;
-  f.recoverDur = duration;
+  f.recoverTimer = finalDur;
+  f.recoverDur = finalDur;
   f.pendingSharedRec = 0;
   if (f.heldSeg === null) {
     cancelToLower(f, cfg);
@@ -415,7 +436,7 @@ export function resolveConnection(state, att, def, cfg, emitEvent) {
     return;
   }
 
-  // 2. Decomposed v0.5 damage math:
+  // 2. Decomposed damage math:
   //    finalDamage = max(0, 2q + lateralMod(3/5 only) + depthMod(2:+1/+1, 4:-1/-1) + parryMod)
   const lMod = lateralMod(atk.stance, def.stance);
   const dAtk = depthAtkMod(atk.stance);
@@ -424,21 +445,13 @@ export function resolveConnection(state, att, def, cfg, emitEvent) {
   const finalDmg = Math.max(0, atk.stats.baseDamage + lMod + dAtk + dDef + pMod);
 
   const tags = [];
-  if (lMod === 1) {
-    tags.push('TRACK +1');
-    att.tracks += 1;
-  } else if (lMod === -1) {
-    tags.push('EVADE -1');
-    def.evades += 1;
-  }
+  if (lMod === 1) { tags.push('TRACK +1'); att.tracks += 1; }
+  else if (lMod === -1) { tags.push('EVADE -1'); def.evades += 1; }
   if (dAtk === 1) tags.push('FRONT +1');
   else if (dAtk === -1) tags.push('BACK -1');
   if (dDef === 1) tags.push('OPEN +1');
   else if (dDef === -1) tags.push('WALL -1');
-  if (pMod === -1) {
-    tags.push('PARRY -1');
-    def.parries += 1;
-  }
+  if (pMod === -1) { tags.push('PARRY -1'); def.parries += 1; }
 
   if (finalDmg > 0) {
     def.hp = Math.max(0, def.hp - finalDmg);
@@ -596,7 +609,13 @@ export function stepCombat(state, cfg, dt, emitEvent) {
       if (f.recoverTimer <= 0) {
         finishRecovery(state, f, cfg, emitEvent);
       }
-    } else if (f.stage === 'IDLE' && !isPostureLocked(f) && f.isPlayer && !f.moveTrans && f.moveQueue.length === 0) {
+    } else if (
+      f.stage === 'IDLE' &&
+      !isPostureLocked(f) &&
+      f.isPlayer &&
+      !f.moveTrans &&
+      f.moveQueue.length === 0
+    ) {
       if (f.leftHeldSeg && f.leftHeldSeg !== f.stance) {
         requestMove(f, f.leftHeldSeg, cfg);
       }
@@ -605,11 +624,12 @@ export function stepCombat(state, cfg, dt, emitEvent) {
 
   // Resolve strike connections ordered by earliest arrival
   const ready = fighters
-    .filter(f =>
-      f.stage === 'LOCKED' &&
-      f.activeAttack !== null &&
-      f.activeAttack.phase === 'strike' &&
-      f.lockTimer <= 0
+    .filter(
+      f =>
+        f.stage === 'LOCKED' &&
+        f.activeAttack !== null &&
+        f.activeAttack.phase === 'strike' &&
+        f.lockTimer <= 0
     )
     .sort((a, b) => a.lockTimer - b.lockTimer);
 
@@ -619,5 +639,8 @@ export function stepCombat(state, cfg, dt, emitEvent) {
     resolveConnection(state, att, def, cfg, emitEvent);
   }
 
+  // Smoothly slew per-fighter orbit torque toward target before integrating orbitAngle
+  stepFighterTorque(state.player, cfg, dt);
+  stepFighterTorque(state.opponent, cfg, dt);
   updateOrbit(state, cfg, dt);
 }
