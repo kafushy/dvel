@@ -1,11 +1,54 @@
-// Entry point: connects config, audio, combat, ai, input, scene, and ui (v0.5 + v0.6 Stage Manager)
-import { createConfig } from './config.js';
-import { SoundFX } from './audio.js';
-import { createMatchState, stepCombat } from './combat.js';
-import { createAI, forceOpponentSequence, resetAI, updateAI } from './ai.js';
-import { createInputController } from './input.js';
-import { createSceneController } from './scene.js';
-import { createUIController } from './ui.js';
+// @dvel file=src/main.js rev=0.7.0 contract=main-v0.7 requires=config@0.7.0,audio@0.7.0,combat@0.7.0,ai@0.7.0,input@0.7.0,scene@0.7.0,ui@0.7.0
+// Entry point: connects engine modules, verifies EXPECTED_MODULES manifest on boot, and runs the duel loop
+
+import { EXPECTED_MODULES, MODULE_META as CONFIG_META, createConfig } from './config.js';
+import { MODULE_META as AUDIO_META, SoundFX } from './audio.js';
+import { MODULE_META as COMBAT_META, createMatchState, stepCombat } from './combat.js';
+import { MODULE_META as AI_META, createAI, forceOpponentSequence, resetAI, updateAI } from './ai.js';
+import { MODULE_META as INPUT_META, createInputController } from './input.js';
+import { MODULE_META as SCENE_META, createSceneController } from './scene.js';
+import { MODULE_META as UI_META, createUIController } from './ui.js';
+
+export const MODULE_META = Object.freeze({
+  file: 'src/main.js',
+  rev: '0.7.0',
+  contract: 'main-v0.7'
+});
+
+function verifyEngineModules() {
+  const loaded = {
+    config: CONFIG_META,
+    audio: AUDIO_META,
+    combat: COMBAT_META,
+    ai: AI_META,
+    input: INPUT_META,
+    scene: SCENE_META,
+    ui: UI_META,
+    main: MODULE_META
+  };
+
+  const keys = Object.keys(EXPECTED_MODULES);
+  const mismatches = [];
+
+  for (const key of keys) {
+    const exp = EXPECTED_MODULES[key];
+    const got = loaded[key];
+    if (!got || got.file !== exp.file || got.rev !== exp.rev || got.contract !== exp.contract) {
+      mismatches.push({ key, expected: exp, actual: got || null });
+    }
+  }
+
+  if (mismatches.length > 0) {
+    console.warn('[DVEL] Engine module version/contract mismatch detected:', mismatches);
+  }
+
+  return {
+    ok: mismatches.length === 0,
+    checked: keys.length - mismatches.length,
+    total: keys.length,
+    mismatches
+  };
+}
 
 function boot() {
   const cfg = createConfig();
@@ -27,6 +70,10 @@ function boot() {
     onToggleTel(next) {
       cfg.showTel = typeof next === 'boolean' ? next : !cfg.showTel;
       ui.setTelVisible(cfg.showTel);
+    },
+    onTogglePopups(next) {
+      cfg.showPopups = typeof next === 'boolean' ? next : !cfg.showPopups;
+      ui.setPopupsEnabled(cfg.showPopups);
     },
     onArenaChange(id) {
       if (sceneCtrl?.setArena(id)) {
@@ -54,6 +101,7 @@ function boot() {
     onMoveStepMs(ms) { cfg.moveStepMs = ms; },
     onDrawStepMs(ms) { cfg.drawStepMs = ms; },
     onOrbitSpeed(deg) { cfg.orbitSpeedDeg = deg; },
+    onTorqueRampMs(ms) { cfg.torqueRampMs = ms; },
     onDecaySec(sec) { cfg.decaySec = sec; },
     onStamRegen(rate) { cfg.stamRegen = rate; },
     onPlayerOpacity(op) {
@@ -67,14 +115,19 @@ function boot() {
     },
     onSetPlayerStam(val) {
       state.player.stam = Math.max(0, Math.min(cfg.maxStam, val));
+      ui.flashStamBar();
       ui.floatPop(`P STAM → ${state.player.stam.toFixed(1)}`, '#7dd3fc', 15, 52);
     },
     onRefillStam() {
       state.player.stam = cfg.maxStam;
       state.opponent.stam = cfg.maxStam;
+      ui.flashStamRefund();
       ui.floatPop('STAMINA FULL', '#6ee7b7', 15, 52);
     }
   });
+
+  const modReport = verifyEngineModules();
+  ui.setModuleStatus(modReport);
 
   if (typeof THREE === 'undefined') {
     ui.showFallback('Three.js r128 failed to load from the CDN. Check your connection and reload.');
@@ -139,6 +192,9 @@ function boot() {
         }
         sceneCtrl.spawnClashBurst(0xf5cc7a, 30, 2.7);
         sceneCtrl.spawnClashBurst(0x4cc9f0, 18, 2.0);
+        if (ev.mutual || ev.defender?.isPlayer || ev.attacker?.isPlayer) {
+          ui.flashStamRefund();
+        }
         ui.floatPop(
           ev.mutual
             ? `MUTUAL PARRY · +${ev.refund.toFixed(1)}⚡`
